@@ -1,0 +1,18 @@
+BEGIN:VCARD
+VERSION:4.0
+FN:José Núñez
+N:Núñez;José;;;
+EMAIL;TYPE=work:jose@example.org
+TEL;VALUE=uri;TYPE="voice,cell":tel:+44-20-7946-0958
+ORG:Example Robotics
+TITLE:Head of Sales
+URL:https://uk.linkedin.com/in/jose-nunez?trk=public
+BDAY:--0412
+ANNIVERSARY:20100619
+RELATED;TYPE=child;VALUE=text:Lucía Núñez
+ADR;TYPE=home:;;;Madrid;;;Spain
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+FN:Unfinished Card
+EMAIL:unfinished@example.com

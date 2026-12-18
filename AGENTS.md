@@ -1,0 +1,52 @@
+# Agents
+
+How to work in this repository, for people and coding agents alike.
+
+## What Ambit is
+
+A personal network database that runs on your own computer. It imports your contacts, learns from
+your mail and calendar, and answers questions about the people you know through an AI client over
+MCP. Everything lives in one SQLite file you own.
+
+## Rules
+
+**This repository is public.** Never write internal names, private repository names, links to
+private documents, secrets, or anyone's real contact data into it: not in code, tests, fixtures,
+commit messages or pull requests. Fixtures use invented people at `example.com`, `example.org` and
+`example.net`.
+
+**`@ambit/core` has no I/O.** No file system, network, database, clock or randomness reached
+directly: everything comes in through the interfaces in `packages/core/src/ports.ts` or as an
+argument. That is what lets another application embed the core. It also has no runtime-specific
+imports (`bun:*`, `node:*`), so it stays plain TypeScript.
+
+**Bun only.** The app runs on Bun and ships as compiled binaries. Use Bun's built-ins (`bun:sqlite`,
+`Bun.SQL`, `Bun.secrets`, `bun test`) before adding a dependency.
+
+**Tests prove it works.** Test the behaviour through the real path a person or the system takes:
+an import of a real-shaped file, a query against a real database. No mock-heavy tests that pass while
+the real thing fails. Every bug fix gets a regression test that fails before the fix.
+
+**Every derived fact explains itself.** A merge, a score, a suggestion or a captured fact records why
+it exists and where it came from, and the person can undo it.
+
+**Use open source, don't build it**, when a maintained library already does the job.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `packages/core` | `@ambit/core`: the model, normalising, matching people, IDs, facts. No I/O. |
+| `packages/importers` | `@ambit/importers`: contact files into records the core understands. |
+| `fixtures/` | Invented sample files for tests. |
+| `docs/` | How things work: architecture, matching. |
+
+## Before a pull request
+
+```sh
+bun install
+bun run format
+bun run lint
+bun run typecheck
+bun test
+```

@@ -1,0 +1,188 @@
+/**
+ * Deciding which person a contact record belongs to.
+ *
+ * Pure: it reads what is already known through {@link PeopleIndex} and returns a plan. The store
+ * carries the plan out, so the rules live in one place and every host gets the same answers.
+ *
+ * The rules, strongest first (docs/matching.md says why):
+ * 1. A shared email address or LinkedIn profile is the same person. When one record carries
+ *    identifiers of two people already known apart, it proves they are one, and they are merged,
+ *    with the identifier that tied them recorded as the reason.
+ * 2. Otherwise, the same name at the same company is the same person, when exactly one person fits.
+ * 3. Otherwise, the same name and the same phone number is the same person, when exactly one fits.
+ * 4. Otherwise, a new person. Two or more people fitting rule 2 or 3 also makes a new person, and the
+ *    plan names them, so a person can merge by hand.
+ */
+import type { ContactRecord, Identifier, StrongIdentifierKind } from "./model";
+import {
+  companyKey,
+  nameKey,
+  normalizeEmail,
+  normalizeLinkedInUrl,
+  normalizePhone,
+  workDomain,
+} from "./normalize";
+
+/** What the store answers about people already known. Only live people: never one merged away. */
+export interface PeopleIndex {
+  /** People holding this identifier. */
+  withIdentifier(kind: StrongIdentifierKind, value: string): readonly string[];
+  /** People with this name key and this company key among their {@link companyKeysOf}. */
+  withNameAt(nameKey: string, companyKey: string): readonly string[];
+  /** People with this name key and this normalised phone number. */
+  withNameAndPhone(nameKey: string, phone: string): readonly string[];
+}
+
+/** Why a record went to a person, kept with the change so the person can see it and undo it. */
+export type MatchReason =
+  | { by: "email"; value: string }
+  | { by: "linkedin"; value: string }
+  | { by: "name_and_company"; name: string; company: string }
+  | { by: "name_and_phone"; name: string; phone: string };
+
+/** A record's keys, normalised once. */
+export type RecordKeys = {
+  identifiers: Identifier[];
+  nameKey: string | null;
+  companyKeys: string[];
+};
+
+export type ImportPlan =
+  | { action: "skip"; why: "nothing_to_identify" }
+  | {
+      action: "create";
+      keys: RecordKeys;
+      /** People who fit as well as each other; none was chosen. Shown so a person can merge by hand. */
+      lookalikes: string[];
+    }
+  | {
+      action: "update";
+      personId: string;
+      matchedBy: MatchReason;
+      /** Other people this record proves are the same person, to be merged into `personId`. */
+      merges: { personId: string; matchedBy: MatchReason }[];
+      keys: RecordKeys;
+    };
+
+function unique<T>(values: Iterable<T>): T[] {
+  return [...new Set(values)];
+}
+
+/**
+ * The part of a domain a company is usually named by: `acme` from `acme.com` and from
+ * `mail.acme.co.uk`. Approximate, and only ever used beside a matching name.
+ */
+export function domainCompanyKey(domain: string): string | null {
+  const parts = domain.toLowerCase().split(".").filter(Boolean);
+  if (parts.length < 2) return null;
+  const last = parts.at(-1) ?? "";
+  const secondLast = parts.at(-2) ?? "";
+  // Country second-level suffixes such as co.uk and com.au.
+  const suffixLength = parts.length >= 3 && last.length === 2 && secondLast.length <= 3 ? 2 : 1;
+  const label = parts.at(-1 - suffixLength);
+  return label ? companyKey(label) || null : null;
+}
+
+/** The company keys a record (or a stored person) is known by: its roles' companies and its work domains. */
+export function companyKeysOf(companies: readonly string[], emails: readonly string[]): string[] {
+  const fromRoles = companies.map(companyKey);
+  const fromMail = emails.flatMap((email) => {
+    const domain = workDomain(email);
+    const key = domain ? domainCompanyKey(domain) : null;
+    return key ? [key] : [];
+  });
+  return unique([...fromRoles, ...fromMail].filter((key) => key !== ""));
+}
+
+/** Normalise a record's identifiers and keys, dropping anything that does not parse. */
+export function recordKeys(record: ContactRecord): RecordKeys {
+  const emails = unique(record.emails.flatMap((raw) => normalizeEmail(raw) ?? []));
+  const linkedin = record.linkedinUrl ? normalizeLinkedInUrl(record.linkedinUrl) : null;
+  const phones = unique(record.phones.flatMap((raw) => normalizePhone(raw) ?? []));
+  const identifiers: Identifier[] = [
+    ...emails.map((value) => ({ kind: "email" as const, value })),
+    ...(linkedin ? [{ kind: "linkedin" as const, value: linkedin }] : []),
+    ...phones.map((value) => ({ kind: "phone" as const, value })),
+  ];
+  const key = record.displayName ? nameKey(record.displayName) : "";
+  return {
+    identifiers,
+    nameKey: key === "" ? null : key,
+    companyKeys: companyKeysOf(
+      record.roles.map((role) => role.company),
+      emails,
+    ),
+  };
+}
+
+/** Decide where a record goes. */
+export function planImport(index: PeopleIndex, record: ContactRecord): ImportPlan {
+  const keys = recordKeys(record);
+  const strong = keys.identifiers.filter(
+    (id): id is Identifier & { kind: StrongIdentifierKind } => id.kind !== "phone",
+  );
+  if (strong.length === 0 && keys.nameKey === null) {
+    return { action: "skip", why: "nothing_to_identify" };
+  }
+
+  // Rule 1: shared identifiers. Count how many of the record's identifiers each person holds.
+  const found = new Map<string, { reason: MatchReason; count: number }>();
+  for (const id of strong) {
+    for (const personId of unique(index.withIdentifier(id.kind, id.value))) {
+      const seen = found.get(personId);
+      if (seen) seen.count += 1;
+      else found.set(personId, { reason: { by: id.kind, value: id.value }, count: 1 });
+    }
+  }
+  if (found.size > 0) {
+    // Keep the person holding the most of the record's identifiers; on a tie, the first found.
+    const ranked = [...found.entries()].sort((a, b) => b[1].count - a[1].count);
+    const [keep, ...rest] = ranked;
+    if (!keep) throw new Error("unreachable: found is not empty");
+    return {
+      action: "update",
+      personId: keep[0],
+      matchedBy: keep[1].reason,
+      merges: rest.map(([personId, { reason }]) => ({ personId, matchedBy: reason })),
+      keys,
+    };
+  }
+
+  if (keys.nameKey !== null) {
+    // Rule 2: same name at the same company.
+    const atCompany = new Map<string, MatchReason>();
+    for (const company of keys.companyKeys) {
+      for (const personId of index.withNameAt(keys.nameKey, company)) {
+        if (!atCompany.has(personId)) {
+          atCompany.set(personId, { by: "name_and_company", name: keys.nameKey, company });
+        }
+      }
+    }
+    const fit = decide(atCompany, keys);
+    if (fit) return fit;
+
+    // Rule 3: same name and the same phone number.
+    const withPhone = new Map<string, MatchReason>();
+    for (const id of keys.identifiers) {
+      if (id.kind !== "phone") continue;
+      for (const personId of index.withNameAndPhone(keys.nameKey, id.value)) {
+        if (!withPhone.has(personId)) {
+          withPhone.set(personId, { by: "name_and_phone", name: keys.nameKey, phone: id.value });
+        }
+      }
+    }
+    const phoneFit = decide(withPhone, keys);
+    if (phoneFit) return phoneFit;
+  }
+
+  return { action: "create", keys, lookalikes: [] };
+}
+
+/** One candidate: update it. Several: a new person, naming them. None: no decision here. */
+function decide(candidates: Map<string, MatchReason>, keys: RecordKeys): ImportPlan | null {
+  if (candidates.size === 0) return null;
+  if (candidates.size > 1) return { action: "create", keys, lookalikes: [...candidates.keys()] };
+  const [entry] = candidates;
+  if (!entry) return null;
+  return { action: "update", personId: entry[0], matchedBy: entry[1], merges: [], keys };
+}

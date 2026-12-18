@@ -1,0 +1,31 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Apple Inc.//macOS 15.2//EN
+N:Rivera;Sam;;;
+FN:Sam Rivera
+ORG:Example Robotics\, Inc.;Engineering
+TITLE:VP Engineering
+EMAIL;type=INTERNET;type=WORK;type=pref:sam@example.org
+EMAIL;type=INTERNET;type=HOME:sam.rivera@example.net
+TEL;type=CELL;type=VOICE;type=pref:+1 (415) 555-0100
+item1.ADR;type=WORK;type=pref:;;1 Example Way;San Francisco;CA;94000;United St
+ ates
+item1.X-ABADR:us
+item2.URL;type=pref:https://www.linkedin.com/in/samrivera/
+item2.X-ABLabel:LinkedIn
+item3.X-ABRELATEDNAMES;type=pref:Jordan Rivera
+item3.X-ABLabel:_$!<Spouse>!$_
+BDAY;value=date:1985-03-03
+NOTE:Met at the robotics meetup.\nLikes oat milk\; hates mornings.
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Park;Ada;;Dr.;
+EMAIL;type=INTERNET:ada@example.com
+ORG:Example Labs
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+FN:Front Desk
+TEL;type=WORK:+1 415 555 0199
+END:VCARD

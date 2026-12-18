@@ -1,0 +1,13 @@
+{
+  "name": "@ambit/core",
+  "version": "0.0.0",
+  "description": "Ambit's engine: the model, normalising, matching people across sources, and facts. No I/O.",
+  "license": "Elastic-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  }
+}

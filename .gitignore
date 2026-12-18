@@ -1,0 +1,9 @@
+# No trailing slash: also matches a node_modules symlink, not only a directory.
+node_modules
+**/dist/
+.env
+.env.*
+!.env.example
+*.ambit
+*.ambit-*
+.DS_Store

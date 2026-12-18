@@ -1,0 +1,22 @@
+import { expect, test } from "bun:test";
+import { uuidv7, uuidv7Time } from "../src";
+
+const fixedRandom = (bytes: Uint8Array) => bytes.fill(0xff);
+
+test("a UUIDv7 carries its time, version and variant", () => {
+  const at = Date.UTC(2026, 11, 18, 23, 45, 0);
+  const id = uuidv7(() => at, fixedRandom);
+  expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(uuidv7Time(id)).toBe(at);
+});
+
+test("later IDs sort after earlier ones", () => {
+  const random = (bytes: Uint8Array) => crypto.getRandomValues(bytes);
+  const ids = [1, 2, 3, 1_000, 1_000_000].map((ms) => uuidv7(() => 1_766_000_000_000 + ms, random));
+  expect([...ids].sort()).toEqual(ids);
+});
+
+test("a clock outside 48 bits is refused", () => {
+  expect(() => uuidv7(() => -1, fixedRandom)).toThrow(RangeError);
+  expect(() => uuidv7(() => 2 ** 48, fixedRandom)).toThrow(RangeError);
+});

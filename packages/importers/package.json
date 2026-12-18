@@ -1,0 +1,16 @@
+{
+  "name": "@ambit/importers",
+  "version": "0.0.0",
+  "description": "Contact files into records Ambit's core understands.",
+  "license": "Elastic-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ambit/core": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  }
+}
