@@ -7,8 +7,9 @@ remembers what you tell it about people, and answers questions about your networ
 client that speaks [MCP](https://modelcontextprotocol.io): "who do I know at Example Robotics?",
 "brief me on my 2 pm", "who have I lost touch with?". Everything lives in one SQLite file you own.
 
-**Status: early development.** Nothing is released yet. What exists today is the engine that
-matches people across sources and the vCard importer; the rest is being built in the order below.
+**Status: early development.** Nothing is released yet. What exists today: importers for vCard,
+LinkedIn (both the full and the reduced export), Google Contacts and Outlook; the engine that
+matches people across them; and relationship scoring. The rest is being built in the order below.
 
 ## What it will do
 
@@ -39,10 +40,11 @@ applications can embed it.
 
 | Package | What |
 | --- | --- |
-| [`packages/core`](packages/core) | The model, normalising, matching people across sources, IDs and facts |
-| [`packages/importers`](packages/importers) | Contact files into records the core understands |
+| [`packages/core`](packages/core) | The model, normalising, matching people across sources, relationship scores, IDs and facts |
+| [`packages/importers`](packages/importers) | vCard, LinkedIn, Google Contacts and Outlook files into records the core understands, recognised by their contents |
 
-How people are matched: [docs/matching.md](docs/matching.md).
+How people are matched: [docs/matching.md](docs/matching.md). How relationships are scored:
+[docs/scoring.md](docs/scoring.md).
 
 ## Develop
 

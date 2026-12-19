@@ -36,10 +36,10 @@ it exists and where it came from, and the person can undo it.
 
 | Path | What |
 | --- | --- |
-| `packages/core` | `@ambit/core`: the model, normalising, matching people, IDs, facts. No I/O. |
-| `packages/importers` | `@ambit/importers`: contact files into records the core understands. |
-| `fixtures/` | Invented sample files for tests. |
-| `docs/` | How things work: architecture, matching. |
+| `packages/core` | `@ambit/core`: the model, normalising, matching people, relationship scores, IDs, facts. No I/O. |
+| `packages/importers` | `@ambit/importers`: vCard, LinkedIn, Google Contacts and Outlook files into records the core understands. |
+| `fixtures/` | Invented sample files for tests, in each source's real layout. |
+| `docs/` | How things work: matching, scoring. |
 
 ## Before a pull request
 
