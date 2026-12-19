@@ -68,7 +68,19 @@ for your client: `remember_fact`, `add_note`, `tag_person` and `set_closeness`, 
 hold what they add as captured for you to review, and `forget_fact`, which a client should ask you
 about first. While it runs, connected accounts sync in the background.
 
-**Claude Desktop:** add this to `claude_desktop_config.json`, with the full path to your binary:
+**Claude Desktop, as an extension:** build the bundle for your computer and open it with Claude
+Desktop (or drag it onto **Settings → Extensions**):
+
+```sh
+bun run extension darwin-arm64   # or darwin-x64, win32-x64; with no name, all three
+open dist/ambit-*-darwin-arm64.mcpb
+```
+
+The extension serves the same database as the `ambit` command, so import and connect accounts with
+the command and ask from Claude. CI builds each bundle and starts it the way Claude Desktop does;
+until there is a release, the bundles are on each CI run's page.
+
+**Claude Desktop, by hand:** add this to `claude_desktop_config.json`, with the full path to your binary:
 
 ```json
 {
@@ -92,7 +104,7 @@ Any other MCP client: run `ambit mcp`; it speaks MCP over stdio.
 | --- | --- |
 | v0.1 | File imports, matching people, the store, read-only MCP tools, CLI, export, backups (built) |
 | v0.2 | Gmail and Google Calendar, relationship scores, reconnect suggestions, notes and tags, facts captured from conversation (built) |
-| v0.3 | Meeting briefs, the local view and Microsoft 365 (built); a Claude desktop extension (next) |
+| v0.3 | Meeting briefs, the local view, Microsoft 365 and the Claude desktop extension (built); signed binaries and a first release (next) |
 
 Nothing is released yet: build from source.
 

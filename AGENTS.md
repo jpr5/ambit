@@ -51,6 +51,7 @@ database, a log or an error message.
 | `packages/mcp` | `@ambit/mcp`: the MCP server over stdio, on the official SDK, and its tools. |
 | `packages/web` | `@ambit/web`: the local view (`ambit open`). React page bundled by Bun into the binary; Hono API that answers only 127.0.0.1, its own Host and the launch's token. Browser tests run in Chromium through Playwright. |
 | `packages/cli` | `@ambit/cli`: the `ambit` command. `bun run build` (`scripts/build.ts`) compiles it, with the page and its Tailwind, to `dist/ambit`. |
+| `scripts/` | `build.ts` (the binary), `extension.ts` (Claude desktop extensions, packed and validated with Anthropic's mcpb tool), `extension-smoke.ts` (starts one as Claude Desktop does). |
 | `fixtures/` | Invented sample files for tests, in each source's real layout. |
 | `docs/` | How things work: matching, scoring, sync. |
 

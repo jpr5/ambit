@@ -86,3 +86,33 @@ jobs:
           "$bin" --version
           "$bin" --db "$RUNNER_TEMP/ambit.db" import fixtures/vcard/apple-3.0.vcf
           "$bin" --db "$RUNNER_TEMP/ambit.db" person "Sam Rivera" | grep -q "VP Engineering"
+
+  extension:
+    name: Claude desktop extension (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: darwin-arm64 }
+          - { os: windows-latest, target: win32-x64 }
+          - { os: ubuntu-latest, target: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Build, validate and pack the bundle
+        run: bun scripts/extension.ts ${{ matrix.target }}
+      - name: Start it as Claude Desktop does, and talk MCP to it
+        run: bun scripts/extension-smoke.ts ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.target != 'linux-x64'
+        with:
+          name: ambit-${{ matrix.target }}.mcpb
+          path: dist/*.mcpb
+          retention-days: 14
+
