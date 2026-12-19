@@ -276,6 +276,18 @@ describe.each(drivers)("on $name", (driver) => {
     ]);
     if (first.status !== "added" || second.status !== "added")
       throw new Error("facts not added");
+    // Undoing a removal puts the fact back as it was: still waiting for review, not confirmed.
+    await store.removeFact(scope, first.factId);
+    expect((await store.factsToReview(scope)).map((r) => r.value)).toEqual([
+      "Moving to Lisbon",
+    ]);
+    expect(await store.restoreFact(scope, first.factId)).toBe(true);
+    expect((await store.factsToReview(scope)).map((r) => r.value)).toEqual([
+      "Moving to Lisbon",
+      "Takes coffee black",
+    ]);
+    expect(await store.restoreFact(scope, first.factId)).toBe(false);
+
     await store.confirmFact(scope, first.factId);
     await store.removeFact(scope, second.factId);
     expect(await store.factsToReview(scope)).toEqual([]);

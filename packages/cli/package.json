@@ -12,7 +12,8 @@
     "@ambit/google": "workspace:*",
     "@ambit/importers": "workspace:*",
     "@ambit/mcp": "workspace:*",
-    "@ambit/store": "workspace:*"
+    "@ambit/store": "workspace:*",
+    "@ambit/web": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."

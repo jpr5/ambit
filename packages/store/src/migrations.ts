@@ -215,4 +215,11 @@ ALTER TABLE people ADD COLUMN closeness TEXT;
 ALTER TABLE people ADD COLUMN pinned_score BIGINT;
 `,
   },
+  {
+    version: 3,
+    name: "facts remember their status before removal",
+    sql: `
+ALTER TABLE facts ADD COLUMN status_before_removal TEXT;
+`,
+  },
 ];

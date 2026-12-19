@@ -19,6 +19,7 @@ import {
   syncConnection,
 } from "@ambit/google";
 import { UnrecognizedContactFileError } from "@ambit/importers";
+import { startLocalView } from "@ambit/web";
 import type { Scope } from "@ambit/core";
 import {
   briefText,
@@ -83,6 +84,10 @@ Commands:
   disconnect <account> [--forget]
                                Stop syncing an account and sign out. --forget also removes
                                every interaction it brought in.
+
+  open [--port N] [--no-browser]
+                               Browse your network and review what was captured, in your browser.
+                               Served on this computer only, until you stop it with Ctrl-C.
 
   mcp [--no-sync]              Serve your network to an AI client over MCP (stdio). Connected
                                accounts sync in the background while it runs.
@@ -168,6 +173,11 @@ function openBrowser(url: string) {
   process.stderr.write(
     `Opening Google sign-in in your browser. If it does not open, visit:\n${url}\n`,
   );
+  openUrl(url);
+}
+
+/** Open an address in the person's browser. AMBIT_BROWSER=none only prints it (tests, servers). */
+function openUrl(url: string) {
   if (process.env.AMBIT_BROWSER === "none") return;
   const command =
     process.platform === "darwin"
@@ -255,6 +265,8 @@ export async function run(
       "client-file": { type: "string" },
       forget: { type: "boolean", default: false },
       "no-sync": { type: "boolean", default: false },
+      port: { type: "string" },
+      "no-browser": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
       version: { type: "boolean", short: "v", default: false },
     },
@@ -650,6 +662,23 @@ export async function run(
           await Bun.write(values.out, text);
           print(`Wrote ${values.out}.`);
         } else process.stdout.write(text);
+        return 0;
+      }
+      case "open": {
+        const port = values.port === undefined ? 0 : Number(values.port);
+        if (!Number.isInteger(port) || port < 0 || port > 65535)
+          throw new UsageError("--port is a number from 1 to 65535");
+        const view = startLocalView({ store, scope, port });
+        print(`Ambit is open at ${view.url}`);
+        print(
+          "This link works only on this computer, until you stop Ambit with Ctrl-C.",
+        );
+        if (!values["no-browser"]) openUrl(view.url);
+        await new Promise<void>((resolve) => {
+          process.once("SIGINT", resolve);
+          process.once("SIGTERM", resolve);
+        });
+        await view.stop();
         return 0;
       }
       case "mcp": {

@@ -830,37 +830,61 @@ export class AmbitStore {
   private async setFactStatus(
     scope: Scope,
     factId: string,
-    status: FactStatus,
+    action: "remove" | "confirm" | "restore",
   ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
-      const [fact] = await tx.all<{ person_id: string }>(
-        "SELECT person_id FROM facts WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+      const [fact] = await tx.all<{
+        person_id: string;
+        status: FactStatus;
+        status_before_removal: FactStatus | null;
+      }>(
+        "SELECT person_id, status, status_before_removal FROM facts WHERE id = ? AND tenant_id = ? AND owner_id = ?",
         [factId, scope.tenantId, scope.ownerId],
       );
       if (!fact) return false;
-      await tx.run("UPDATE facts SET status = ?, removed_at = ? WHERE id = ?", [
-        status,
-        status === "removed" ? this.now() : null,
+      if (action === "restore" && fact.status !== "removed") return false;
+      if (action === "remove" && fact.status === "removed") return true;
+      const status: FactStatus =
+        action === "remove"
+          ? "removed"
+          : action === "confirm"
+            ? "confirmed"
+            : (fact.status_before_removal ?? "confirmed");
+      await tx.run(
+        "UPDATE facts SET status = ?, removed_at = ?, status_before_removal = ? WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+        [
+          status,
+          status === "removed" ? this.now() : null,
+          status === "removed" ? fact.status : null,
+          factId,
+          scope.tenantId,
+          scope.ownerId,
+        ],
+      );
+      await this.event(tx, scope, `fact_${status}`, fact.person_id, {
         factId,
-      ]);
-      await this.event(tx, scope, `fact_${status}`, fact.person_id, { factId });
+        ...(action === "restore" ? { restored: true } : {}),
+      });
       return true;
     });
   }
 
   /** Remove a fact. It stays removed: the same fact is never added again by an import or a capture. */
   removeFact(scope: Scope, factId: string): Promise<boolean> {
-    return this.setFactStatus(scope, factId, "removed");
+    return this.setFactStatus(scope, factId, "remove");
   }
 
   /** Keep a captured or suggested fact: the person has checked it. */
   confirmFact(scope: Scope, factId: string): Promise<boolean> {
-    return this.setFactStatus(scope, factId, "confirmed");
+    return this.setFactStatus(scope, factId, "confirm");
   }
 
-  /** Bring back a removed fact, by the person's own choice. */
+  /**
+   * Undo a removal, by the person's own choice: the fact comes back as it was, so a captured fact is
+   * still waiting for review. False when the fact was not removed.
+   */
   restoreFact(scope: Scope, factId: string): Promise<boolean> {
-    return this.setFactStatus(scope, factId, "confirmed");
+    return this.setFactStatus(scope, factId, "restore");
   }
 
   /** The person an ID names now: themselves, or whoever they were merged into. */
@@ -1034,15 +1058,20 @@ export class AmbitStore {
       [id, ...s],
     );
     const relationship = await this.relationship(scope, id);
-    // One role per company and title, whatever source it came from.
+    // One role per company and title, whatever source it came from; a company named with no title
+    // says nothing more when another source gives a title there.
     const seenRoles = new Set<string>();
+    const titled = new Set(
+      roles.filter((r) => r.title !== "").map((r) => r.name),
+    );
     return {
       id,
       name: person.display_name,
       identifiers,
       roles: roles.flatMap((r) => {
         const key = `${r.name}\u0000${r.title}`;
-        if (seenRoles.has(key)) return [];
+        if (seenRoles.has(key) || (r.title === "" && titled.has(r.name)))
+          return [];
         seenRoles.add(key);
         return [{ company: r.name, title: r.title === "" ? null : r.title }];
       }),

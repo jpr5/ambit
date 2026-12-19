@@ -1,0 +1,129 @@
+/**
+ * The local view's API, for the page `ambit open` serves. It answers only this computer, only
+ * through the address it was opened at, and only with the launch's token: other web pages open in
+ * the same browser can neither read the network nor change it.
+ */
+import type { Scope } from "@ambit/core";
+import type { AmbitStore, Closeness } from "@ambit/store";
+import { Hono } from "hono";
+
+export type ApiOptions = {
+  store: AmbitStore;
+  scope: Scope;
+  /** Secret for this launch; the page gets it in the address's fragment and sends it on every call. */
+  token: string;
+  /** Host headers accepted, such as 127.0.0.1:4321. Anything else is refused (DNS rebinding). */
+  hosts: () => string[];
+};
+
+const CLOSENESS = new Set(["close", "distant", "do_not_suggest"]);
+
+export function createApi({ store, scope, token, hosts }: ApiOptions) {
+  const api = new Hono().basePath("/api");
+
+  api.use("*", async (c, next) => {
+    if (!hosts().includes(c.req.header("host") ?? ""))
+      return c.json({ error: "Wrong address" }, 403);
+    if (c.req.header("x-ambit-token") !== token)
+      return c.json({ error: "Open Ambit with ambit open" }, 401);
+    if (
+      c.req.method !== "GET" &&
+      !c.req.header("content-type")?.startsWith("application/json")
+    ) {
+      return c.json({ error: "Send JSON" }, 415);
+    }
+    c.header("cache-control", "no-store");
+    await next();
+  });
+
+  api.get("/summary", async (c) => {
+    const [stats, review, merges, meetings] = await Promise.all([
+      store.stats(scope),
+      store.factsToReview(scope, 500),
+      store.listMerges(scope),
+      store.upcomingMeetings(scope, { days: 7 }),
+    ]);
+    return c.json({
+      ...stats,
+      toReview: review.length,
+      merges: merges.length,
+      meetings: meetings.length,
+    });
+  });
+
+  api.get("/people", async (c) =>
+    c.json(await store.searchPeople(scope, c.req.query("q") ?? "", 200)),
+  );
+
+  api.get("/people/:id", async (c) => {
+    const person = await store.getPerson(scope, c.req.param("id"));
+    return person ? c.json(person) : c.json({ error: "No such person" }, 404);
+  });
+
+  api.post("/people/:id/tags", async (c) => {
+    const { tag } = await c.req.json<{ tag?: unknown }>();
+    if (typeof tag !== "string" || tag.trim() === "")
+      return c.json({ error: "A tag needs a name" }, 400);
+    return c.json(await store.tag(scope, c.req.param("id"), tag));
+  });
+
+  api.post("/people/:id/untag", async (c) => {
+    const { tag } = await c.req.json<{ tag?: unknown }>();
+    if (typeof tag !== "string") return c.json({ error: "Name the tag" }, 400);
+    return c.json({
+      removed: await store.untag(scope, c.req.param("id"), tag),
+    });
+  });
+
+  api.post("/people/:id/closeness", async (c) => {
+    const { closeness } = await c.req.json<{ closeness?: unknown }>();
+    if (closeness !== null && !CLOSENESS.has(String(closeness))) {
+      return c.json(
+        { error: "closeness is close, distant, do_not_suggest or null" },
+        400,
+      );
+    }
+    await store.setCloseness(
+      scope,
+      c.req.param("id"),
+      closeness as Closeness | null,
+    );
+    return c.json({ closeness });
+  });
+
+  api.get("/review", async (c) =>
+    c.json(await store.factsToReview(scope, 500)),
+  );
+
+  for (const action of ["confirm", "remove", "restore"] as const) {
+    api.post(`/facts/:id/${action}`, async (c) => {
+      const id = c.req.param("id");
+      const done =
+        action === "confirm"
+          ? await store.confirmFact(scope, id)
+          : action === "remove"
+            ? await store.removeFact(scope, id)
+            : await store.restoreFact(scope, id);
+      return done
+        ? c.json({ ok: true })
+        : c.json({ error: `No fact to ${action}` }, 404);
+    });
+  }
+
+  api.get("/merges", async (c) => c.json(await store.listMerges(scope)));
+
+  api.post("/merges/:id/split", async (c) => {
+    await store.split(scope, c.req.param("id"));
+    return c.json({ ok: true });
+  });
+
+  api.get("/meetings", async (c) =>
+    c.json(await store.upcomingMeetings(scope, { days: 14 })),
+  );
+
+  api.onError((e, c) =>
+    c.json({ error: e instanceof Error ? e.message : String(e) }, 400),
+  );
+  api.notFound((c) => c.json({ error: "Not found" }, 404));
+  return api;
+}

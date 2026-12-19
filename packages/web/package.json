@@ -1,0 +1,31 @@
+{
+  "name": "@ambit/web",
+  "version": "0.0.0",
+  "description": "Ambit's local view: browse your network and review what was captured, in a browser on your own computer.",
+  "license": "Elastic-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ambit/core": "workspace:*",
+    "@ambit/mcp": "workspace:*",
+    "@ambit/store": "workspace:*",
+    "@tanstack/react-query": "^5.108.9",
+    "@tanstack/react-router": "^1.171.0",
+    "bun-plugin-tailwind": "^0.1.2",
+    "hono": "^4.12.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "playwright": "^1.66.1"
+  }
+}

@@ -1,0 +1,4 @@
+# Tailwind for pages Bun bundles while running (tests, bun run); the compiled binary is built by
+# scripts/build.ts, which passes the same plugin.
+[serve.static]
+plugins = ["bun-plugin-tailwind"]

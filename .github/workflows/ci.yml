@@ -29,6 +29,8 @@ jobs:
       - run: bun run lint
         if: matrix.os == 'ubuntu-latest'
       - run: bun run typecheck
+      - name: Install Chromium for the local view's browser tests
+        run: bunx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
       - run: bun test
 
   postgres:

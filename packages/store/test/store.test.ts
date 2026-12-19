@@ -82,6 +82,15 @@ describe.each(drivers)("on $name", (driver) => {
     await store.close();
   });
 
+  test("a company one source names with no title is not listed again beside the title another gives", async () => {
+    const { store, scope } = await freshStore(driver);
+    await importAll(store, scope);
+    const [ada] = await store.searchPeople(scope, "Ada Park");
+    expect((await store.getPerson(scope, ada?.id ?? ""))?.roles).toEqual([
+      { company: "Example Labs", title: "Director, Research" },
+    ]);
+  });
+
   test("search finds people by part of a name, an email, a company, or a profile", async () => {
     const { store, scope } = await freshStore(driver);
     await importAll(store, scope);
@@ -242,10 +251,11 @@ describe.each(drivers)("on $name", (driver) => {
     });
     expect((await store.getPerson(scope, ada.id))?.facts).toEqual([]);
 
+    // Restoring undoes the removal: the fact is back as it was, captured and waiting for review.
     expect(await store.restoreFact(scope, added.factId)).toBe(true);
     expect(
       (await store.getPerson(scope, ada.id))?.facts.map((f) => f.status),
-    ).toEqual(["confirmed"]);
+    ).toEqual(["captured"]);
     expect(
       (
         await store.addFact(scope, ada.id, {

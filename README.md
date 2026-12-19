@@ -21,6 +21,11 @@ lives in one SQLite file you own.
   [How scoring works](docs/scoring.md).
 - **Capture** what you tell your AI client about people ("Sam's birthday is March 3"). It is held for
   you to confirm or remove, and a removed fact stays removed. Tag people and add notes.
+- **Brief** you before a meeting: who is coming, how well you know them, what you last talked
+  about, and their birthdays and the like.
+- **Review** what was captured in your browser with `ambit open`: browse people, confirm or remove
+  each captured fact in one click (with Undo), tag people, and split a wrong merge. The page is
+  served on this computer only, behind a one-time link.
 - **Ask** from the command line, or from Claude and other MCP clients.
 - **Export** to JSON, CSV or vCard, and **back up** daily.
 
@@ -45,7 +50,8 @@ Connect your mail and calendar, then ask who you are closest to and who has gone
 ./dist/ambit connect google --client-file ~/Downloads/client_secret.json   # see docs/sync.md
 ./dist/ambit top
 ./dist/ambit reconnect
-./dist/ambit facts                 # what conversations captured, for you to confirm or remove
+./dist/ambit brief                 # everyone in your next meeting
+./dist/ambit open                  # browse and review in your browser
 ```
 
 Run `ambit --help` for every command.
@@ -57,7 +63,7 @@ or `AMBIT_DB` points.
 
 Ambit's MCP server gives your AI client tools to read your network: `search_people`, `get_person`,
 `people_at_company`, `network_summary`, `strongest_relationships`, `reconnect_suggestions`,
-`people_tagged` and `facts_to_review`. It also gives it a few tools that write, each marked as such
+`people_tagged`, `facts_to_review`, `upcoming_meetings` and `meeting_brief`. It also gives it a few tools that write, each marked as such
 for your client: `remember_fact`, `add_note`, `tag_person` and `set_closeness`, which only add and
 hold what they add as captured for you to review, and `forget_fact`, which a client should ask you
 about first. While it runs, connected accounts sync in the background.
@@ -86,7 +92,7 @@ Any other MCP client: run `ambit mcp`; it speaks MCP over stdio.
 | --- | --- |
 | v0.1 | File imports, matching people, the store, read-only MCP tools, CLI, export, backups (built) |
 | v0.2 | Gmail and Google Calendar, relationship scores, reconnect suggestions, notes and tags, facts captured from conversation (built) |
-| v0.3 | Microsoft 365, meeting briefs, the local view for reviewing what was captured, a Claude desktop extension |
+| v0.3 | Meeting briefs and the local view (built); Microsoft 365 and a Claude desktop extension (next) |
 
 Nothing is released yet: build from source.
 
@@ -103,7 +109,8 @@ applications can embed it.
 | [`packages/importers`](packages/importers) | vCard, LinkedIn, Google Contacts and Outlook files into records the core understands |
 | [`packages/store`](packages/store) | The database: people, identifiers, roles, facts, merges and splits, interactions, scores, tags, export and backups |
 | [`packages/google`](packages/google) | Signing in to Google on your own computer, and syncing Gmail headers and Calendar |
-| [`packages/mcp`](packages/mcp) | The MCP server and its tools |
+| [`packages/mcp`](packages/mcp) | The MCP server and its tools, on the official MCP SDK |
+| [`packages/web`](packages/web) | The local view `ambit open` serves: React, TanStack Router and Query, Tailwind, Hono |
 | [`packages/cli`](packages/cli) | The `ambit` command |
 
 ## Develop
