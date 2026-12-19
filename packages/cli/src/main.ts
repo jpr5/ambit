@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 /**
  * The `ambit` command.
  *
@@ -715,8 +714,12 @@ export async function run(
   }
 }
 
-if (import.meta.main) {
-  run(process.argv.slice(2)).then(
+/**
+ * Run the command and exit with its code: 2 for a usage problem, 1 for anything else that failed.
+ * Called by bin.ts, the entry point of the binary and of `bun packages/cli/src/bin.ts`.
+ */
+export function main(argv: string[]): void {
+  run(argv).then(
     (code) => process.exit(code),
     (e: unknown) => {
       const usage =

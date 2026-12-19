@@ -11,7 +11,7 @@ const outfile =
     ? `${named}.exe`
     : named;
 const result = await Bun.build({
-  entrypoints: ["packages/cli/src/main.ts"],
+  entrypoints: ["packages/cli/src/bin.ts"],
   compile: { outfile },
   minify: true,
   sourcemap: "none",

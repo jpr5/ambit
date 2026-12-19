@@ -5,7 +5,7 @@
   "license": "Elastic-2.0",
   "type": "module",
   "bin": {
-    "ambit": "./src/main.ts"
+    "ambit": "./src/bin.ts"
   },
   "dependencies": {
     "@ambit/core": "workspace:*",

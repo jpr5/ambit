@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultDatabasePath } from "../src/paths";
 
-const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const MAIN = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
 const FIXTURES = fileURLToPath(new URL("../../../fixtures/", import.meta.url));
 
 function freshDb(): string {
