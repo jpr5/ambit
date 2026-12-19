@@ -9,13 +9,14 @@ import { basename, dirname } from "node:path";
 import { parseArgs } from "node:util";
 import {
   connectGoogle,
-  disconnectGoogle,
+  connectMicrosoft,
+  disconnectAccount,
   SignInError,
   keychainSecrets,
   type OAuthClient,
   type Secrets,
   type SyncReport,
-  syncConnection,
+  syncAccount,
 } from "@ambit/connectors";
 import { UnrecognizedContactFileError } from "@ambit/importers";
 import { startLocalView } from "@ambit/web";
@@ -78,6 +79,10 @@ Commands:
                                Sign in to Google with your own OAuth client (a "Desktop app"
                                client's JSON file, or AMBIT_GOOGLE_CLIENT_ID and
                                AMBIT_GOOGLE_CLIENT_SECRET). Reads mail headers and your calendar.
+  connect microsoft --client-id ID [--tenant T]
+                               Sign in to Microsoft 365 or Outlook.com with your own Entra app
+                               (or AMBIT_MICROSOFT_CLIENT_ID). Reads mail without bodies and your
+                               calendar. --tenant limits it to one organization.
   sync                         Sync every connected account now.
   connections                  Connected accounts and how their last sync went.
   disconnect <account> [--forget]
@@ -168,9 +173,9 @@ async function oauthClient(file: string | undefined): Promise<OAuthClient> {
   return { clientId, clientSecret };
 }
 
-function openBrowser(url: string) {
+function openBrowser(url: string, provider = "Google") {
   process.stderr.write(
-    `Opening Google sign-in in your browser. If it does not open, visit:\n${url}\n`,
+    `Opening ${provider} sign-in in your browser. If it does not open, visit:\n${url}\n`,
   );
   openUrl(url);
 }
@@ -210,12 +215,12 @@ async function syncAll(
   quiet = false,
 ): Promise<number> {
   const accounts = (await store.connections(scope)).filter(
-    (c) => c.provider === "google" && c.status !== "disconnected",
+    (c) => c.status !== "disconnected",
   );
   let failed = 0;
   for (const connection of accounts) {
     try {
-      const report = await syncConnection(
+      const report = await syncAccount(
         store,
         scope,
         secrets,
@@ -262,6 +267,8 @@ export async function run(
       format: { type: "string" },
       out: { type: "string" },
       "client-file": { type: "string" },
+      "client-id": { type: "string" },
+      tenant: { type: "string" },
       forget: { type: "boolean", default: false },
       "no-sync": { type: "boolean", default: false },
       port: { type: "string" },
@@ -381,7 +388,7 @@ export async function run(
         if (values.json) print(JSON.stringify(people, null, 2));
         else if (people.length === 0)
           print(
-            "No scores yet. Connect mail and calendar: ambit connect google",
+            "No scores yet. Connect mail and calendar: ambit connect google, or ambit connect microsoft",
           );
         else
           for (const p of people)
@@ -552,34 +559,43 @@ export async function run(
       }
       case "connect": {
         const [provider] = args;
-        if (provider !== "google")
-          throw new UsageError(
-            "Usage: ambit connect google [--client-file FILE]",
+        const secrets = options.secrets ?? keychainSecrets();
+        let connection: Connection;
+        if (provider === "google") {
+          const client = await oauthClient(values["client-file"]);
+          connection = await connectGoogle(store, scope, secrets, client, {
+            open: openBrowser,
+          });
+        } else if (provider === "microsoft") {
+          const clientId =
+            values["client-id"] ?? process.env.AMBIT_MICROSOFT_CLIENT_ID;
+          if (!clientId) {
+            throw new UsageError(
+              'Ambit signs in with your own Microsoft Entra app. Register one ("Mobile and desktop applications", redirect http://localhost; see docs/sync.md), then run: ambit connect microsoft --client-id <its application id>',
+            );
+          }
+          connection = await connectMicrosoft(
+            store,
+            scope,
+            secrets,
+            { clientId, ...(values.tenant ? { tenant: values.tenant } : {}) },
+            { open: (url) => openBrowser(url, "Microsoft") },
           );
-        const client = await oauthClient(values["client-file"]);
-        const connection = await connectGoogle(
-          store,
-          scope,
-          options.secrets ?? keychainSecrets(),
-          client,
-          { open: openBrowser },
-        );
+        } else {
+          throw new UsageError(
+            "Usage: ambit connect google [--client-file FILE] | ambit connect microsoft --client-id ID",
+          );
+        }
         print(
-          `Connected ${connection.account}. Reading mail headers and your calendar now; this can take a while the first time.`,
+          `Connected ${connection.account}. Reading your calendar and mail now; this can take a while the first time.`,
         );
-        return (await syncAll(
-          store,
-          scope,
-          options.secrets ?? keychainSecrets(),
-        )) > 0
-          ? 1
-          : 0;
+        return (await syncAll(store, scope, secrets)) > 0 ? 1 : 0;
       }
       case "sync": {
         const connections = await store.connections(scope);
         if (connections.length === 0)
           throw new UsageError(
-            "Nothing connected. Start with: ambit connect google",
+            "Nothing connected. Start with: ambit connect google, or ambit connect microsoft",
           );
         return (await syncAll(
           store,
@@ -593,7 +609,9 @@ export async function run(
         const connections = await store.connections(scope);
         if (values.json) print(JSON.stringify(connections, null, 2));
         else if (connections.length === 0)
-          print("Nothing connected. Start with: ambit connect google");
+          print(
+            "Nothing connected. Start with: ambit connect google, or ambit connect microsoft",
+          );
         else for (const c of connections) print(connectionLine(c));
         return 0;
       }
@@ -606,7 +624,7 @@ export async function run(
           throw new UsageError(
             `No connected account ${account ?? ""} (see: ambit connections).`,
           );
-        const { forgotten } = await disconnectGoogle(
+        const { forgotten } = await disconnectAccount(
           store,
           scope,
           options.secrets ?? keychainSecrets(),
@@ -618,6 +636,11 @@ export async function run(
         print(
           `Disconnected ${connection.account} and signed out.${values.forget ? ` Removed ${forgotten} interactions it brought in.` : ""}`,
         );
+        if (connection.provider === "microsoft") {
+          print(
+            "To take back the app's access too, remove it at https://myaccount.microsoft.com (Apps and services).",
+          );
+        }
         return 0;
       }
       case "merges": {

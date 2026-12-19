@@ -292,9 +292,13 @@ describe("ambit", () => {
     expect(refused.code).toBe(2);
     expect(refused.stderr).toContain('"Desktop app"');
     expect((await ambit(db, "connections")).stdout).toBe(
-      "Nothing connected. Start with: ambit connect google\n",
+      "Nothing connected. Start with: ambit connect google, or ambit connect microsoft\n",
     );
     expect((await ambit(db, "sync")).code).toBe(2);
+    const microsoft = await ambit(db, "connect", "microsoft");
+    expect(microsoft.code).toBe(2);
+    expect(microsoft.stderr).toContain("Entra app");
+    expect((await ambit(db, "connect", "yahoo")).code).toBe(2);
   });
 });
 

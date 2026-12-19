@@ -14,7 +14,7 @@ lives in one SQLite file you own.
   sends after December 20, 2026), and Google Contacts and Outlook CSV. Ambit recognises the format.
 - **Match** the same person across sources, and say why: same email, same LinkedIn profile, same name
   at the same company. Merges can be split again. [How matching works](docs/matching.md).
-- **Sync** Gmail headers and Google Calendar with your own OAuth client: who you write to, who
+- **Sync** Gmail and Google Calendar, or Microsoft 365 and Outlook.com, with your own app: who you write to, who
   writes back, who you meet. Never a message body. [What it reads and how](docs/sync.md).
 - **Score** each relationship from recent, frequent, two-way contact, say what each score rests on,
   and suggest people who have gone quiet. Pin a score or say someone is never to be suggested.
@@ -92,7 +92,7 @@ Any other MCP client: run `ambit mcp`; it speaks MCP over stdio.
 | --- | --- |
 | v0.1 | File imports, matching people, the store, read-only MCP tools, CLI, export, backups (built) |
 | v0.2 | Gmail and Google Calendar, relationship scores, reconnect suggestions, notes and tags, facts captured from conversation (built) |
-| v0.3 | Meeting briefs and the local view (built); Microsoft 365 and a Claude desktop extension (next) |
+| v0.3 | Meeting briefs, the local view and Microsoft 365 (built); a Claude desktop extension (next) |
 
 Nothing is released yet: build from source.
 
@@ -108,7 +108,7 @@ applications can embed it.
 | [`packages/core`](packages/core) | The model, normalising, matching people, relationship scores, IDs and facts. No I/O. |
 | [`packages/importers`](packages/importers) | vCard, LinkedIn, Google Contacts and Outlook files into records the core understands |
 | [`packages/store`](packages/store) | The database: people, identifiers, roles, facts, merges and splits, interactions, scores, tags, export and backups |
-| [`packages/connectors`](packages/connectors) | Signing in to mail and calendar accounts on your own computer, and syncing them: Google |
+| [`packages/connectors`](packages/connectors) | Signing in to mail and calendar accounts on your own computer, and syncing them: Google and Microsoft 365 |
 | [`packages/mcp`](packages/mcp) | The MCP server and its tools, on the official MCP SDK |
 | [`packages/web`](packages/web) | The local view `ambit open` serves: React, TanStack Router and Query, Tailwind, Hono |
 | [`packages/cli`](packages/cli) | The `ambit` command |

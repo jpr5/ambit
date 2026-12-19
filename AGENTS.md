@@ -47,7 +47,7 @@ database, a log or an error message.
 | `packages/core` | `@ambit/core`: the model, normalising, matching people, relationship scores, IDs, facts. No I/O. |
 | `packages/importers` | `@ambit/importers`: vCard, LinkedIn, Google Contacts and Outlook files into records the core understands. |
 | `packages/store` | `@ambit/store`: the database, on SQLite or Postgres. Every query is scoped by tenant and owner. |
-| `packages/connectors` | `@ambit/connectors`: mail and calendar accounts, signed in with the person's own app (loopback, PKCE, oauth4webapi). `google/` reads Gmail headers and Calendar. Shared: the loopback server, authorized calls with retries, the keychain. Tested against local fakes of each provider, never the real ones. |
+| `packages/connectors` | `@ambit/connectors`: mail and calendar accounts, signed in with the person's own app (loopback, PKCE, oauth4webapi). `google/` reads Gmail headers and Calendar; `microsoft/` reads mail (Mail.ReadBasic) and calendar through Graph. Shared: the loopback server, authorized calls with retries, the keychain. Tested against local fakes of each provider, never the real ones. |
 | `packages/mcp` | `@ambit/mcp`: the MCP server over stdio, on the official SDK, and its tools. |
 | `packages/web` | `@ambit/web`: the local view (`ambit open`). React page bundled by Bun into the binary; Hono API that answers only 127.0.0.1, its own Host and the launch's token. Browser tests run in Chromium through Playwright. |
 | `packages/cli` | `@ambit/cli`: the `ambit` command. `bun run build` (`scripts/build.ts`) compiles it, with the page and its Tailwind, to `dist/ambit`. |

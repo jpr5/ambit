@@ -1,6 +1,7 @@
 # Syncing mail and calendar
 
-Ambit learns who you are in touch with from your mail and calendar. It reads **headers and events
+Ambit learns who you are in touch with from your mail and calendar: Gmail and Google Calendar, or
+Microsoft 365 and Outlook.com. It reads **headers and events
 only**: who wrote to whom, when, with what subject, and who came to which meeting. It never reads a
 message body or an attachment, and Google's permission for it (`gmail.metadata`) doesn't allow
 that anyway.
@@ -38,6 +39,39 @@ else's Google project. Setting one up takes about five minutes:
 The scopes Ambit asks for are `openid email` (to know which account signed in),
 `gmail.metadata` and `calendar.readonly`. The sign-in uses the loopback flow with PKCE that Google
 documents for desktop apps.
+
+## Connecting Microsoft 365 or Outlook.com
+
+Ambit signs in with **your own** Microsoft Entra app, as a public client with PKCE: there is no
+secret to keep. Registering one takes about five minutes:
+
+1. In the [Microsoft Entra admin center](https://entra.microsoft.com), open **App registrations →
+   New registration**. For **Supported account types**, pick your organization only for a work
+   account, or "any organizational directory and personal Microsoft accounts" to include Outlook.com.
+2. Under **Redirect URI**, choose **Public client/native (mobile & desktop)** and enter
+   `http://localhost`. Microsoft ignores the port on a localhost redirect, so Ambit can use any.
+3. Under **API permissions**, add Microsoft Graph **delegated** permissions: `User.Read`,
+   `Mail.ReadBasic`, `Calendars.Read` and `offline_access`. None needs an administrator's consent,
+   though some organizations require approval for every new app.
+4. Copy the **Application (client) ID** from the app's overview, and run:
+
+   ```sh
+   ambit connect microsoft --client-id <application id>
+   # a work account limited to one organization:
+   ambit connect microsoft --client-id <application id> --tenant <tenant id or domain>
+   ```
+
+`Mail.ReadBasic` reads mail without its body, preview or attachments. It gives no raw headers
+either, so with Microsoft, lists and bulk mail are recognised by their sender (`noreply@` and the
+like) rather than by `List-Unsubscribe` as with Gmail.
+
+The first sync reads your calendar, then a year of sent items, then a year of the inbox. After that,
+Microsoft Graph's delta query brings only what is new in each folder. If the delta has expired,
+Ambit reads the year again, and nothing is counted twice.
+
+`ambit disconnect` deletes the sign-in from your keychain. Microsoft has no call for an app to give
+back its own access, so to take it back as well, remove the app at
+[myaccount.microsoft.com](https://myaccount.microsoft.com) (Apps and services).
 
 ## What counts
 

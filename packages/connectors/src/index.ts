@@ -44,3 +44,25 @@ export {
   type SyncReport,
   syncGoogle,
 } from "./google/sync";
+export {
+  connectMicrosoft,
+  disconnectMicrosoft,
+  syncMicrosoftConnection,
+} from "./microsoft/connect";
+export {
+  MICROSOFT_SCOPES,
+  type MicrosoftClient,
+  type MicrosoftEndpoints,
+  microsoftEndpoints,
+  refreshMicrosoftToken,
+  startMicrosoftSignIn,
+} from "./microsoft/oauth";
+export {
+  EVENT_FIELDS,
+  eventFromGraph,
+  MESSAGE_FIELDS,
+  type MicrosoftSyncState,
+  mailFromGraph,
+  syncMicrosoft,
+} from "./microsoft/sync";
+export { disconnectAccount, syncAccount } from "./accounts";
