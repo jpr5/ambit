@@ -260,6 +260,18 @@ describe("ambit", () => {
     );
   });
 
+  test("meetings and briefs say plainly when no calendar is connected", async () => {
+    const db = freshDb();
+    expect((await ambit(db, "meetings")).stdout).toBe(
+      "No meetings with anyone else in the next 7 days.\n",
+    );
+    expect((await ambit(db, "brief")).stdout).toBe(
+      "No meetings with anyone else in the next 30 days.\n",
+    );
+    expect((await ambit(db, "brief", "nope")).code).toBe(2);
+    expect((await ambit(db, "meetings", "99")).code).toBe(2);
+  });
+
   test("connecting Google needs the person's own OAuth client, and says how to get one", async () => {
     const db = freshDb();
     const bare = await ambit(db, "connect", "google");

@@ -3,7 +3,7 @@
  * database. The stdio transport itself is tested end to end in the CLI's tests.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
-import type { Scope } from "@ambit/core";
+import { interactionFromEvent, type Scope } from "@ambit/core";
 import { AmbitStore, openSqlite } from "@ambit/store";
 import {
   Client,
@@ -76,6 +76,8 @@ describe("the tools", () => {
       "reconnect_suggestions",
       "people_tagged",
       "facts_to_review",
+      "upcoming_meetings",
+      "meeting_brief",
     ]);
     expect(
       by((a) => a.readOnlyHint === false && a.destructiveHint === false),
@@ -286,5 +288,51 @@ describe("what the conversation adds", () => {
     expect((await own.call("reconnect_suggestions")).content[0]?.text).toBe(
       "Nobody the user regularly talks to has gone quiet.",
     );
+  });
+});
+
+describe("meetings", () => {
+  test("upcoming meetings and the brief for the next one", async () => {
+    const env = await connect(["vcard/apple-3.0.vcf"]);
+    expect((await env.call("upcoming_meetings")).content[0]?.text).toBe(
+      "No meetings with anyone else coming up.",
+    );
+
+    const calendar = await env.store.connect(
+      env.scope,
+      "google",
+      "me@example.com",
+    );
+    const soon = Date.now() + 2 * 86_400_000;
+    const found = interactionFromEvent(
+      {
+        id: "roadmap",
+        status: "confirmed",
+        start: soon,
+        title: "Roadmap review",
+        attendees: [
+          { email: "me@example.com", self: true, response: "accepted" },
+          { email: "sam@example.org", name: "Sam Rivera" },
+        ],
+      },
+      new Set(["me@example.com"]),
+    );
+    if ("skipped" in found) throw new Error(found.skipped);
+    await env.store.recordInteractions(env.scope, calendar.sourceId, [found]);
+
+    const upcoming = await env.call("upcoming_meetings", { days: 3 });
+    expect(upcoming.content[0]?.text).toContain(
+      "Roadmap review, with Sam Rivera [meeting roadmap]",
+    );
+    const brief = await env.call("meeting_brief");
+    const text = brief.content[0]?.text ?? "";
+    expect(text).toStartWith("Roadmap review, ");
+    expect(text).toContain(
+      "Sam Rivera, VP Engineering at Example Robotics, Inc.",
+    );
+    expect(text).toContain("birthday: 1985-03-03");
+    expect(
+      (await env.call("meeting_brief", { meeting_id: "nope" })).isError,
+    ).toBe(true);
   });
 });

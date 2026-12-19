@@ -322,4 +322,76 @@ describe.each(drivers)("on $name", (driver) => {
       lastSyncedAt: NOW,
     });
   });
+  test("a brief for the next meeting says who is coming, what you know, and what you last talked about", async () => {
+    const { store, scope } = await freshStore(driver);
+    await importAll(store, scope);
+    const calendar = await store.connect(scope, "google", "me@example.com");
+    const event = (
+      id: string,
+      title: string,
+      daysFromNow: number,
+      others: { email: string; name?: string }[],
+    ) => {
+      const result = interactionFromEvent(
+        {
+          id,
+          status: "confirmed",
+          start: NOW + daysFromNow * DAY,
+          title,
+          attendees: [
+            { email: "me@example.com", self: true, response: "accepted" },
+            ...others,
+          ],
+        },
+        ME,
+      );
+      if ("skipped" in result) throw new Error(result.skipped);
+      return result;
+    };
+    await store.recordInteractions(scope, calendar.sourceId, [
+      sent("q3", "Sam Rivera <sam@example.org>", 4),
+      event("kickoff", "Kickoff", -10, [{ email: "sam@example.org" }]),
+      event("roadmap", "Roadmap review", 2, [
+        { email: "sam@example.org" },
+        { email: "Ada@Example.com", name: "Ada Park" },
+        { email: "new.face@example.net", name: "New Face" },
+      ]),
+      event("lunch", "Lunch", 5, [{ email: "ada@example.com" }]),
+      event("offsite", "Offsite", 20, [{ email: "ada@example.com" }]),
+    ]);
+
+    const week = await store.upcomingMeetings(scope, { now: NOW });
+    expect(
+      week.map((m) => [m.id, m.subject, m.people.map((p) => p.name)]),
+    ).toEqual([
+      ["roadmap", "Roadmap review", ["Ada Park", "New Face", "Sam Rivera"]],
+      ["lunch", "Lunch", ["Ada Park"]],
+    ]);
+
+    const brief = await store.meetingBrief(scope, undefined, { now: NOW });
+    expect(brief).toMatchObject({
+      id: "roadmap",
+      subject: "Roadmap review",
+      at: NOW + 2 * DAY,
+    });
+    const sam = brief?.attendees.find((a) => a.person.name === "Sam Rivera");
+    expect(sam?.person.roles[0]).toMatchObject({
+      company: "Example Robotics, Inc.",
+    });
+    expect(sam?.person.facts.map((f) => f.kind)).toContain("birthday");
+    expect(sam?.lastContact).toBe(NOW - 4 * DAY);
+    expect(sam?.recent.map((r) => [r.kind, r.subject])).toEqual([
+      ["email", "q3"],
+      ["meeting", "Kickoff"],
+    ]);
+    const newFace = brief?.attendees.find((a) => a.person.name === "New Face");
+    expect(newFace).toMatchObject({ lastContact: null, recent: [] });
+
+    expect(
+      (await store.meetingBrief(scope, "lunch", { now: NOW }))?.attendees.map(
+        (a) => a.person.name,
+      ),
+    ).toEqual(["Ada Park"]);
+    expect(await store.meetingBrief(scope, "nope", { now: NOW })).toBeNull();
+  });
 });

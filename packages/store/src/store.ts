@@ -120,6 +120,33 @@ export type InteractionReport = {
   unknownSkipped: number;
 };
 
+export type UpcomingMeeting = {
+  /** The calendar's id for the event, unique within its source. */
+  id: string;
+  sourceId: string;
+  at: number;
+  subject: string | null;
+  /** Everyone else who is coming, by name. */
+  people: PersonSummary[];
+};
+
+export type BriefAttendee = {
+  person: PersonView;
+  /** The last mail or meeting with them before now, or null. */
+  lastContact: number | null;
+  /** The most recent mail and meetings before now, newest first, for "what did we last talk about". */
+  recent: {
+    at: number;
+    kind: "email" | "meeting";
+    direction: string;
+    subject: string | null;
+  }[];
+};
+
+export type MeetingBrief = Omit<UpcomingMeeting, "people"> & {
+  attendees: BriefAttendee[];
+};
+
 export type ReviewItem = {
   factId: string;
   personId: string;
@@ -1630,6 +1657,103 @@ export class AmbitStore {
       scope,
       rows.map((r) => r.id),
     );
+  }
+
+  // Meetings coming up, and what is known about the people in them.
+
+  /** Meetings from now through the next `days`, soonest first, each with everyone else who is coming. */
+  async upcomingMeetings(
+    scope: Scope,
+    options: { days?: number; limit?: number; now?: number } = {},
+  ): Promise<UpcomingMeeting[]> {
+    const now = options.now ?? this.now();
+    const until = now + (options.days ?? 7) * 86_400_000;
+    const rows = await this.db.all<{
+      source_id: string;
+      external_id: string;
+      at: number;
+      subject: string | null;
+      person_id: string;
+    }>(
+      `SELECT DISTINCT source_id, external_id, at, subject, person_id FROM interactions
+       WHERE tenant_id = ? AND owner_id = ? AND kind = 'meeting' AND at > ? AND at <= ?
+       ORDER BY at, external_id, person_id`,
+      [scope.tenantId, scope.ownerId, now, until],
+    );
+    const meetings = new Map<
+      string,
+      Omit<UpcomingMeeting, "people"> & { ids: string[] }
+    >();
+    for (const row of rows) {
+      const key = `${row.source_id}\u0000${row.external_id}`;
+      const meeting = meetings.get(key) ?? {
+        id: row.external_id,
+        sourceId: row.source_id,
+        at: Number(row.at),
+        subject: row.subject,
+        ids: [],
+      };
+      if (!meeting.ids.includes(row.person_id)) meeting.ids.push(row.person_id);
+      meetings.set(key, meeting);
+    }
+    const chosen = [...meetings.values()].slice(0, options.limit ?? 50);
+    const summaries = await this.summaries(scope, [
+      ...new Set(chosen.flatMap((m) => m.ids)),
+    ]);
+    return chosen.map(({ ids, ...meeting }) => ({
+      ...meeting,
+      people: summaries
+        .filter((p) => ids.includes(p.id))
+        .sort(
+          (a, b) =>
+            (a.name ?? "").localeCompare(b.name ?? "") ||
+            a.id.localeCompare(b.id),
+        ),
+    }));
+  }
+
+  /**
+   * What to know before a meeting: each person coming, with their page, how strong the relationship
+   * is and why, and what you last wrote or met about. The next meeting when no id is given.
+   */
+  async meetingBrief(
+    scope: Scope,
+    meetingId?: string,
+    options: { now?: number; days?: number } = {},
+  ): Promise<MeetingBrief | null> {
+    const now = options.now ?? this.now();
+    const meetings = await this.upcomingMeetings(scope, {
+      now,
+      days: options.days ?? 30,
+      limit: 500,
+    });
+    const meeting = meetingId
+      ? meetings.find((m) => m.id === meetingId)
+      : meetings[0];
+    if (!meeting) return null;
+    const attendees: BriefAttendee[] = [];
+    for (const summary of meeting.people) {
+      const person = await this.getPerson(scope, summary.id);
+      if (!person) continue;
+      const recent = await this.db.all<{
+        at: number;
+        kind: "email" | "meeting";
+        direction: string;
+        subject: string | null;
+      }>(
+        `SELECT at, kind, direction, subject FROM interactions
+         WHERE person_id = ? AND tenant_id = ? AND owner_id = ? AND at <= ?
+         ORDER BY at DESC, id DESC LIMIT 5`,
+        [person.id, scope.tenantId, scope.ownerId, now],
+      );
+      attendees.push({
+        person,
+        lastContact: recent[0] ? Number(recent[0].at) : null,
+        recent: recent.map((r) => ({ ...r, at: Number(r.at) })),
+      });
+    }
+    const { people: _people, ...rest } = meeting;
+    return { ...rest, attendees };
   }
 
   // Reviewing what was captured.

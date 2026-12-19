@@ -20,7 +20,13 @@ import {
 } from "@ambit/google";
 import { UnrecognizedContactFileError } from "@ambit/importers";
 import type { Scope } from "@ambit/core";
-import { describeReason, personText, serveStdio } from "@ambit/mcp";
+import {
+  briefText,
+  describeReason,
+  personText,
+  serveStdio,
+  when,
+} from "@ambit/mcp";
 import {
   AmbitStore,
   backupDatabase,
@@ -55,6 +61,9 @@ Commands:
   restore <backup-file>        Put a backup back. The current database is saved first.
   top                          Your strongest relationships, from mail and meetings, with why.
   reconnect                    People you were in regular touch with who have gone quiet.
+  meetings [days]              Your meetings over the next days (default 7), with who is coming.
+  brief [meeting-id]           Everyone in your next meeting (or that one): what you know, and
+                               what you last talked about.
   facts                        What was captured from conversations, waiting for you to review.
   confirm-fact <fact-id>       Keep a captured fact.
   remove-fact <fact-id>        Remove a fact. It stays removed, whatever adds it again.
@@ -81,7 +90,8 @@ Commands:
 
 Options:
   --db <path>     The database file. Default: AMBIT_DB, or your system's app data folder.
-  --json          Machine-readable output for people, person, at, merges, top, reconnect, facts.
+  --json          Machine-readable output for people, person, at, merges, top, reconnect, facts,
+                  meetings and brief.
   -h, --help      This help.
   -v, --version   The version.
 `;
@@ -375,6 +385,38 @@ export async function run(
         else if (people.length === 0)
           print("Nobody you regularly talk to has gone quiet.");
         else for (const p of people) print(`${summaryLine(p)}\n  ${p.why}`);
+        return 0;
+      }
+      case "meetings": {
+        const days = args[0] === undefined ? 7 : Number(args[0]);
+        if (!Number.isInteger(days) || days < 1 || days > 30)
+          throw new UsageError("Usage: ambit meetings [days, 1 to 30]");
+        const meetings = await store.upcomingMeetings(scope, { days });
+        if (values.json) print(JSON.stringify(meetings, null, 2));
+        else if (meetings.length === 0)
+          print(`No meetings with anyone else in the next ${days} days.`);
+        else {
+          for (const m of meetings) {
+            print(`${when(m.at)}  ${m.subject ?? "(no title)"}  ${m.id}`);
+            print(
+              `  with ${m.people.map((p) => p.name ?? p.email ?? "(no name)").join(", ")}`,
+            );
+          }
+        }
+        return 0;
+      }
+      case "brief": {
+        const [meetingId] = args;
+        const brief = await store.meetingBrief(scope, meetingId);
+        if (!brief) {
+          if (meetingId)
+            throw new UsageError(
+              `No upcoming meeting ${meetingId} (see: ambit meetings).`,
+            );
+          print("No meetings with anyone else in the next 30 days.");
+          return 0;
+        }
+        print(values.json ? JSON.stringify(brief, null, 2) : briefText(brief));
         return 0;
       }
       case "facts": {

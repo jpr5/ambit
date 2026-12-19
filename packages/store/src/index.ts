@@ -20,6 +20,7 @@ export {
 export { MIGRATIONS } from "./migrations";
 export {
   type AddFactResult,
+  type BriefAttendee,
   AmbitStore,
   type Closeness,
   type Connection,
@@ -27,9 +28,11 @@ export {
   type FactStatus,
   type ImportReport,
   type InteractionReport,
+  type MeetingBrief,
   type PersonSummary,
   type PersonView,
   type Relationship,
   type ReviewItem,
+  type UpcomingMeeting,
   type StoreOptions,
 } from "./store";

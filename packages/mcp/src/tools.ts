@@ -12,10 +12,13 @@ import {
 } from "@ambit/core";
 import type {
   AmbitStore,
+  BriefAttendee,
   Closeness,
+  MeetingBrief,
   PersonSummary,
   PersonView,
   Relationship,
+  UpcomingMeeting,
 } from "@ambit/store";
 import { z } from "zod";
 
@@ -164,6 +167,62 @@ export function personText(p: PersonView): string {
       `Merged another record into this one: ${describeReason(merge.reason)}`,
     );
   return lines.join("\n");
+}
+
+/** A meeting's time as the person's own computer shows it: the MCP server runs there. */
+export function when(at: number): string {
+  return new Date(at).toLocaleString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function meetingLine(m: UpcomingMeeting): string {
+  const names = m.people
+    .map((p) => p.name ?? p.email ?? "(no name)")
+    .join(", ");
+  return `${when(m.at)}: ${m.subject ?? "(no title)"}, with ${names} [meeting ${m.id}]`;
+}
+
+function attendeeText(a: BriefAttendee): string {
+  const p = a.person;
+  const role = p.roles[0];
+  const lines = [
+    `${p.name ?? "(no name)"}${role ? `, ${role.title ? `${role.title} at ` : ""}${role.company}` : ""} [id ${p.id}]`,
+  ];
+  const r = p.relationship;
+  if (r.score > 0 || r.pinned)
+    lines.push(`  Relationship: ${r.score}/100. ${r.explanation}`);
+  else lines.push("  No mail or meetings with them before this one.");
+  for (const recent of a.recent.slice(0, 3)) {
+    const what =
+      recent.kind === "meeting"
+        ? "met"
+        : recent.direction === "sent"
+          ? "you wrote"
+          : "they wrote";
+    lines.push(
+      `  ${day(recent.at)}, ${what}: ${recent.subject ?? "(no subject)"}`,
+    );
+  }
+  for (const fact of p.facts) {
+    const pending = fact.status === "confirmed" ? "" : " (not yet confirmed)";
+    lines.push(
+      `  ${fact.kind.replace("_", " ")}: ${fact.value.replaceAll("\n", " ")}${pending}`,
+    );
+  }
+  if (p.tags.length > 0) lines.push(`  Tags: ${p.tags.join(", ")}`);
+  return lines.join("\n");
+}
+
+export function briefText(b: MeetingBrief): string {
+  return [
+    `${b.subject ?? "(no title)"}, ${when(b.at)} [meeting ${b.id}]`,
+    ...b.attendees.map(attendeeText),
+  ].join("\n\n");
 }
 
 function relationshipLines(r: Relationship): string[] {
@@ -538,6 +597,63 @@ export const TOOLS: Tool[] = [
           .join("\n"),
         { items },
       );
+    },
+  },
+  {
+    name: "upcoming_meetings",
+    title: "Upcoming meetings",
+    description:
+      "The user's meetings over the next days, soonest first, with who else is coming. Each has a meeting id for meeting_brief. Empty until a calendar is connected.",
+    inputSchema: z.strictObject({
+      days: z
+        .number()
+        .int()
+        .min(1)
+        .max(30)
+        .optional()
+        .describe("How many days ahead. Default 7."),
+    }),
+    annotations: { title: "Upcoming meetings", ...READ_ONLY },
+    async call(args, { store, scope }) {
+      const meetings = await store.upcomingMeetings(scope, {
+        days: (args.days as number | undefined) ?? 7,
+      });
+      if (meetings.length === 0)
+        return plain("No meetings with anyone else coming up.", { meetings });
+      return plain(meetings.map(meetingLine).join("\n"), { meetings });
+    },
+  },
+  {
+    name: "meeting_brief",
+    title: "Brief for a meeting",
+    description:
+      "What the user should know before a meeting: each person coming, their role, how strong the relationship is and why, what they last wrote or met about, and facts such as birthdays. The next meeting unless a meeting_id from upcoming_meetings is given.",
+    inputSchema: z.strictObject({
+      meeting_id: z
+        .string()
+        .optional()
+        .describe(
+          "The meeting id from upcoming_meetings. Default: the next meeting.",
+        ),
+    }),
+    annotations: { title: "Brief for a meeting", ...READ_ONLY },
+    async call(args, { store, scope }) {
+      const id = text(args.meeting_id, "meeting_id", false);
+      const brief = await store.meetingBrief(scope, id);
+      if (!brief) {
+        return id
+          ? {
+              content: [
+                {
+                  type: "text",
+                  text: `No upcoming meeting ${id} in the next 30 days.`,
+                },
+              ],
+              isError: true,
+            }
+          : plain("No meetings with anyone else in the next 30 days.");
+      }
+      return plain(briefText(brief), { brief });
     },
   },
   {
