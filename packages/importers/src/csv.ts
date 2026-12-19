@@ -31,6 +31,10 @@ export function parseCsv(text: string): string[][] {
         } else {
           quoted = false;
         }
+      } else if (char === "\r") {
+        // A line break inside a field reads the same from Windows, Mac or Linux files.
+        field += "\n";
+        if (text[i + 1] === "\n") i++;
       } else {
         field += char;
       }

@@ -17,6 +17,13 @@ describe("parseCsv", () => {
     ]);
   });
 
+  test("a line break inside a field is \\n, whichever system wrote the file", () => {
+    expect(parseCsv('a,"one\r\ntwo"\r\nb,"three\rfour"\r\n')).toEqual([
+      ["a", "one\ntwo"],
+      ["b", "three\nfour"],
+    ]);
+  });
+
   test("empty fields are kept in place", () => {
     expect(parseCsv("a,,c\n,,\n")).toEqual([
       ["a", "", "c"],
