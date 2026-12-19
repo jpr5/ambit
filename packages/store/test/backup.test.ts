@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync } from "node:fs";
+import { afterAll, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,8 +14,10 @@ const DAY = 86_400_000;
 const card = (name: string, email: string) =>
   `BEGIN:VCARD\nVERSION:3.0\nFN:${name}\nEMAIL:${email}\nEND:VCARD\n`;
 
+const dir = mkdtempSync(join(tmpdir(), "ambit-backup-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+
 test("daily backups keep the newest seven, and a restore brings a day back", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "ambit-backup-"));
   const path = join(dir, "ambit.db");
   const store = await AmbitStore.open(openSqlite(path));
   const scope = await store.localScope();

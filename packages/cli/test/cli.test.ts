@@ -1,8 +1,8 @@
 /**
  * The ambit command, run as a person runs it: a separate process, a real database file.
  */
-import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,8 +11,20 @@ import { defaultDatabasePath } from "../src/paths";
 const MAIN = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
 const FIXTURES = fileURLToPath(new URL("../../../fixtures/", import.meta.url));
 
+const tempDirs: string[] = [];
+afterAll(() => {
+  for (const dir of tempDirs)
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "ambit-cli-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
 function freshDb(): string {
-  return join(mkdtempSync(join(tmpdir(), "ambit-cli-")), "ambit.db");
+  return join(tempDir(), "ambit.db");
 }
 
 async function ambit(db: string, ...args: string[]) {
@@ -104,10 +116,7 @@ describe("ambit", () => {
   test("export, back up and restore", async () => {
     const db = freshDb();
     await ambit(db, "import", `${FIXTURES}vcard/apple-3.0.vcf`);
-    const out = join(
-      mkdtempSync(join(tmpdir(), "ambit-export-")),
-      "everyone.vcf",
-    );
+    const out = join(tempDir(), "everyone.vcf");
     expect(
       (await ambit(db, "export", "--format", "vcard", "--out", out)).code,
     ).toBe(0);
@@ -138,10 +147,7 @@ describe("ambit", () => {
       code: 2,
       stderr: 'ambit: Unknown command "frobnicate". See: ambit --help\n',
     });
-    const notContacts = join(
-      mkdtempSync(join(tmpdir(), "ambit-bad-")),
-      "notes.csv",
-    );
+    const notContacts = join(tempDir(), "notes.csv");
     await Bun.write(notContacts, "name,phone\nSam,555\n");
     const refused = await ambit(db, "import", notContacts);
     expect(refused.code).toBe(2);
@@ -277,10 +283,7 @@ describe("ambit", () => {
     const bare = await ambit(db, "connect", "google");
     expect(bare.code).toBe(2);
     expect(bare.stderr).toContain("--client-file");
-    const wrong = join(
-      mkdtempSync(join(tmpdir(), "ambit-cli-")),
-      "client.json",
-    );
+    const wrong = join(tempDir(), "client.json");
     await Bun.write(wrong, JSON.stringify({ something: "else" }));
     const refused = await ambit(
       db,

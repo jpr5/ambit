@@ -4,7 +4,7 @@
  *
  *   bun scripts/extension-smoke.ts darwin-arm64
  */
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -15,7 +15,8 @@ const manifest = (await Bun.file(join(dir, "manifest.json")).json()) as {
   server: { mcp_config: { command: string; args: string[] } };
 };
 const command = manifest.server.mcp_config.command.replace("${__dirname}", dir);
-const db = join(mkdtempSync(join(tmpdir(), "ambit-extension-")), "ambit.db");
+const data = mkdtempSync(join(tmpdir(), "ambit-extension-"));
+const db = join(data, "ambit.db");
 const proc = Bun.spawn([command, ...manifest.server.mcp_config.args], {
   stdin: "pipe",
   stdout: "pipe",
@@ -48,6 +49,7 @@ const answers = (await new Response(proc.stdout).text())
   .map((line) => JSON.parse(line))
   .sort((a, b) => a.id - b.id);
 const exit = await proc.exited;
+rmSync(data, { recursive: true, force: true, maxRetries: 5 });
 const name = answers[0]?.result?.serverInfo?.name;
 const summary = answers[1]?.result?.content?.[0]?.text;
 if (exit !== 0 || name !== "ambit" || !String(summary).includes("0 people")) {
