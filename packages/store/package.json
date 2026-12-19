@@ -1,0 +1,17 @@
+{
+  "name": "@ambit/store",
+  "version": "0.0.0",
+  "description": "Ambit's database: people, identifiers, roles, facts, merges, on SQLite or Postgres.",
+  "license": "Elastic-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ambit/core": "workspace:*",
+    "@ambit/importers": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  }
+}

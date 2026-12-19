@@ -1,0 +1,151 @@
+/**
+ * The schema, as numbered migrations that run once each, in order, on SQLite and Postgres alike.
+ *
+ * Never edit or renumber a migration that has shipped: add a new one.
+ *
+ * Every table carries `tenant_id` and `owner_id`. Rows that belong to a person also carry
+ * `origin_person_id`, the person they were first recorded for, so a merge can be split again.
+ */
+export const MIGRATIONS: readonly { version: number; name: string; sql: string }[] = [
+  {
+    version: 1,
+    name: "people",
+    sql: `
+CREATE TABLE tenants (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+
+CREATE TABLE users (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL REFERENCES tenants (id),
+  name TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+
+CREATE TABLE sources (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  format TEXT NOT NULL,
+  label TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  record_count BIGINT NOT NULL,
+  imported_at BIGINT NOT NULL,
+  UNIQUE (tenant_id, owner_id, content_hash)
+);
+
+CREATE TABLE people (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  display_name TEXT,
+  name_key TEXT,
+  merged_into TEXT REFERENCES people (id),
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE INDEX people_by_name ON people (tenant_id, owner_id, name_key);
+
+CREATE TABLE identifiers (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people (id),
+  origin_person_id TEXT NOT NULL REFERENCES people (id),
+  kind TEXT NOT NULL,
+  value TEXT NOT NULL,
+  raw TEXT NOT NULL,
+  company_key TEXT,
+  source_id TEXT REFERENCES sources (id),
+  created_at BIGINT NOT NULL,
+  UNIQUE (tenant_id, owner_id, kind, value)
+);
+CREATE INDEX identifiers_by_person ON identifiers (person_id);
+CREATE INDEX identifiers_by_company ON identifiers (tenant_id, owner_id, company_key);
+
+CREATE TABLE companies (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  key TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  UNIQUE (tenant_id, owner_id, key)
+);
+
+CREATE TABLE roles (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people (id),
+  origin_person_id TEXT NOT NULL REFERENCES people (id),
+  company_id TEXT NOT NULL REFERENCES companies (id),
+  title TEXT NOT NULL DEFAULT '',
+  source_id TEXT REFERENCES sources (id),
+  created_at BIGINT NOT NULL,
+  UNIQUE (tenant_id, owner_id, origin_person_id, company_id, title)
+);
+CREATE INDEX roles_by_person ON roles (person_id);
+CREATE INDEX roles_by_company ON roles (company_id);
+
+CREATE TABLE facts (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people (id),
+  origin_person_id TEXT NOT NULL REFERENCES people (id),
+  kind TEXT NOT NULL,
+  value TEXT NOT NULL,
+  key TEXT NOT NULL,
+  status TEXT NOT NULL,
+  source_kind TEXT NOT NULL,
+  source_ref TEXT,
+  quote TEXT,
+  created_at BIGINT NOT NULL,
+  removed_at BIGINT,
+  UNIQUE (tenant_id, owner_id, origin_person_id, key)
+);
+CREATE INDEX facts_by_person ON facts (person_id);
+
+CREATE TABLE appearances (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people (id),
+  origin_person_id TEXT NOT NULL REFERENCES people (id),
+  source_id TEXT NOT NULL REFERENCES sources (id),
+  source_ref TEXT NOT NULL,
+  matched_by TEXT,
+  known_since TEXT,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX appearances_by_person ON appearances (person_id);
+
+CREATE TABLE merges (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  kept_person_id TEXT NOT NULL REFERENCES people (id),
+  merged_person_id TEXT NOT NULL REFERENCES people (id),
+  reason TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  split_at BIGINT
+);
+CREATE INDEX merges_by_kept ON merges (kept_person_id);
+
+CREATE TABLE events (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  subject_id TEXT,
+  data TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX events_by_owner ON events (tenant_id, owner_id, created_at);
+`,
+  },
+];

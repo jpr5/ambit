@@ -1,0 +1,284 @@
+/**
+ * The store, through the real path: contact files in, questions answered, on a real database.
+ *
+ * Runs on SQLite always, and on Postgres when AMBIT_TEST_POSTGRES_URL names an empty database the
+ * tests may wipe (CI starts one; see .github/workflows/ci.yml).
+ */
+import { describe, expect, test } from "bun:test";
+import { importContactFile } from "@ambit/importers";
+import { AmbitStore, exportPeople, openPostgres, openSqlite, type SqlDriver } from "../src";
+
+const fixture = (path: string) =>
+  Bun.file(new URL(`../../../fixtures/${path}`, import.meta.url)).text();
+
+const EVERY_FIXTURE = [
+  "linkedin/connections-reduced.csv",
+  "linkedin/connections-full.csv",
+  "google/contacts-2024.csv",
+  "google/contacts-legacy.csv",
+  "vcard/apple-3.0.vcf",
+  "vcard/contacts-4.0.vcf",
+  "outlook/contacts.csv",
+];
+
+type Driver = { name: string; open: () => Promise<SqlDriver> };
+
+const drivers: Driver[] = [{ name: "SQLite", open: async () => openSqlite(":memory:") }];
+const postgresUrl = process.env.AMBIT_TEST_POSTGRES_URL;
+if (postgresUrl) {
+  drivers.push({
+    name: "Postgres",
+    open: async () => {
+      const db = openPostgres(postgresUrl);
+      await db.exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
+      return db;
+    },
+  });
+}
+
+/** A clock that moves forward a millisecond per call, so IDs and times are ordered and repeatable. */
+function steppingClock(start = Date.UTC(2026, 11, 18)) {
+  let t = start;
+  return () => t++;
+}
+
+async function freshStore(driver: Driver) {
+  const store = await AmbitStore.open(await driver.open(), { now: steppingClock() });
+  const scope = await store.localScope();
+  return { store, scope };
+}
+
+async function importAll(store: AmbitStore, scope: Awaited<ReturnType<AmbitStore["localScope"]>>) {
+  for (const path of EVERY_FIXTURE) {
+    await store.importFile(scope, { label: path, text: await fixture(path) });
+  }
+}
+
+describe.each(drivers)("on $name", (driver) => {
+  test("every fixture imports into six people, each once", async () => {
+    const { store, scope } = await freshStore(driver);
+    await importAll(store, scope);
+    const people = await store.searchPeople(scope, "");
+    expect(people.map((p) => p.name)).toEqual([
+      "Ada Park",
+      "Chris Lee",
+      "Front Desk",
+      "José Núñez",
+      "Sam Rivera",
+      "Unfinished Card",
+    ]);
+    expect(await store.stats(scope)).toMatchObject({ people: 6, sources: 7 });
+    await store.close();
+  });
+
+  test("importing the same file again changes nothing, and says when it was imported", async () => {
+    const { store, scope } = await freshStore(driver);
+    const text = await fixture("vcard/apple-3.0.vcf");
+    const first = await store.importFile(scope, { label: "contacts.vcf", text });
+    expect(first).toMatchObject({ status: "imported", format: "vcard", created: 3 });
+    const again = await store.importFile(scope, { label: "renamed.vcf", text });
+    expect(again).toMatchObject({ status: "already_imported", label: "contacts.vcf" });
+    expect((await store.stats(scope)).people).toBe(3);
+    await store.close();
+  });
+
+  test("a person's page gathers every source, without repeats", async () => {
+    const { store, scope } = await freshStore(driver);
+    await importAll(store, scope);
+    const [sam] = await store.searchPeople(scope, "sam rivera");
+    const view = sam && (await store.getPerson(scope, sam.id));
+    expect(view?.identifiers.map((i) => [i.kind, i.value])).toEqual([
+      ["linkedin", "https://www.linkedin.com/in/samrivera"],
+      ["email", "sam@example.org"],
+      ["email", "sam.rivera@example.net"],
+      ["phone", "+14155550100"],
+    ]);
+    expect(view?.roles).toEqual([{ company: "Example Robotics, Inc.", title: "VP Engineering" }]);
+    const facts = view?.facts.map((f) => [f.kind, f.value]);
+    // The birthday arrived as --03-03 from Google, then 1985-03-03 from the vCard: one fact, with the year.
+    expect(facts).toContainEqual(["birthday", "1985-03-03"]);
+    expect(facts?.filter(([kind]) => kind === "birthday")).toHaveLength(1);
+    expect(facts).toContainEqual(["family", "spouse: Jordan Rivera"]);
+    expect(view?.appearances.map((a) => [a.source, a.ref, a.matchedBy?.by ?? null, a.knownSince])).toEqual([
+      ["linkedin/connections-reduced.csv", "row 5", null, "03 Mar 2019"],
+      ["linkedin/connections-full.csv", "row 5", "linkedin", "03 Mar 2019"],
+      ["google/contacts-2024.csv", "row 2", "email", null],
+      ["vcard/apple-3.0.vcf", "card 1", "email", null],
+    ]);
+    await store.close();
+  });
+
+  test("search finds people by part of a name, an email, a company, or a profile", async () => {
+    const { store, scope } = await freshStore(driver);
+    await importAll(store, scope);
+    const names = async (q: string) => (await store.searchPeople(scope, q)).map((p) => p.name);
+    expect(await names("riv")).toEqual(["Sam Rivera"]);
+    expect(await names("NUNEZ")).toEqual(["José Núñez"]);
+    expect(await names("chris.lee@")).toEqual(["Chris Lee"]);
+    expect(await names("example robotics")).toEqual(["José Núñez", "Sam Rivera"]);
+    expect(await names("ada-park-5150")).toEqual(["Ada Park"]);
+    expect(await names("100%")).toEqual([]);
+    const [sam] = await store.searchPeople(scope, "sam");
+    expect(sam).toMatchObject({ headline: "VP Engineering at Example Robotics, Inc.", email: "sam@example.org" });
+    await store.close();
+  });
+
+  test("people at a company, by role or by a work email at its domain", async () => {
+    const { store, scope } = await freshStore(driver);
+    await importAll(store, scope);
+    expect((await store.peopleAt(scope, "Example Robotics Inc")).map((p) => p.name)).toEqual([
+      "José Núñez",
+      "Sam Rivera",
+    ]);
+    // ada@example.com: "example" from the domain, though no role says so.
+    expect((await store.peopleAt(scope, "example")).map((p) => p.name)).toContain("Ada Park");
+    expect(await store.peopleAt(scope, "gmail")).toEqual([]);
+    await store.close();
+  });
+
+  test("a record that proves two people are one merges them, and the merge can be split", async () => {
+    const { store, scope } = await freshStore(driver);
+    const work = "BEGIN:VCARD\nVERSION:3.0\nFN:Sam Rivera\nEMAIL:sam@example.org\nORG:Example Robotics\nEND:VCARD\n";
+    const home = "BEGIN:VCARD\nVERSION:3.0\nFN:Sam R\nEMAIL:sam.rivera@example.net\nBDAY:--03-03\nEND:VCARD\n";
+    const both =
+      "BEGIN:VCARD\nVERSION:3.0\nFN:Sam Rivera\nEMAIL:sam@example.org\nEMAIL:sam.rivera@example.net\nEND:VCARD\n";
+    await store.importFile(scope, { label: "work.vcf", text: work });
+    await store.importFile(scope, { label: "home.vcf", text: home });
+    expect((await store.stats(scope)).people).toBe(2);
+
+    const report = await store.importFile(scope, { label: "both.vcf", text: both });
+    expect(report).toMatchObject({ status: "imported", updated: 1, merged: 1 });
+    const [merge] = await store.listMerges(scope);
+    expect(merge).toMatchObject({
+      merged: "Sam R",
+      reason: { by: "email", value: "sam.rivera@example.net" },
+    });
+    const [sam] = await store.searchPeople(scope, "");
+    const merged = sam && (await store.getPerson(scope, sam.id));
+    expect(merged?.identifiers.map((i) => i.value).sort()).toEqual(["sam.rivera@example.net", "sam@example.org"]);
+    expect(merged?.facts.map((f) => f.kind)).toEqual(["birthday"]);
+
+    if (!merge) throw new Error("expected a merge");
+    await store.split(scope, merge.id);
+    const after = await store.searchPeople(scope, "");
+    expect(after.map((p) => p.name).sort()).toEqual(["Sam R", "Sam Rivera"]);
+    const samR = after.find((p) => p.name === "Sam R");
+    const restored = samR && (await store.getPerson(scope, samR.id));
+    expect(restored?.identifiers.map((i) => i.value)).toEqual(["sam.rivera@example.net"]);
+    expect(restored?.facts.map((f) => f.value)).toEqual(["--03-03"]);
+    expect(await store.listMerges(scope)).toEqual([]);
+    await store.close();
+  });
+
+  test("merging by hand, and splitting a merge that had an earlier merge inside it", async () => {
+    const { store, scope } = await freshStore(driver);
+    const card = (name: string, email: string) =>
+      `BEGIN:VCARD\nVERSION:3.0\nFN:${name}\nEMAIL:${email}\nEND:VCARD\n`;
+    await store.importFile(scope, {
+      label: "three.vcf",
+      text: card("A One", "a@example.com") + card("B Two", "b@example.com") + card("C Three", "c@example.com"),
+    });
+    const id = async (q: string) => (await store.searchPeople(scope, q))[0]?.id ?? "";
+    const [a, b, c] = [await id("a one"), await id("b two"), await id("c three")];
+    await store.merge(scope, b, c); // C into B
+    const outer = await store.merge(scope, a, b); // B (holding C) into A
+    expect((await store.getPerson(scope, a))?.identifiers.map((i) => i.value).sort()).toEqual([
+      "a@example.com",
+      "b@example.com",
+      "c@example.com",
+    ]);
+    // An ID that was merged away leads to the person it is now part of.
+    expect((await store.getPerson(scope, c))?.id).toBe(a);
+
+    await store.split(scope, outer);
+    expect((await store.getPerson(scope, a))?.identifiers.map((i) => i.value)).toEqual(["a@example.com"]);
+    expect((await store.getPerson(scope, b))?.identifiers.map((i) => i.value).sort()).toEqual([
+      "b@example.com",
+      "c@example.com",
+    ]);
+    await expect(store.merge(scope, a, a)).rejects.toThrow("cannot be merged into themselves");
+    await store.close();
+  });
+
+  test("a removed fact stays removed, whatever adds it again", async () => {
+    const { store, scope } = await freshStore(driver);
+    const text = "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Park\nEMAIL:ada@example.com\nEND:VCARD\n";
+    await store.importFile(scope, { label: "ada.vcf", text });
+    const [ada] = await store.searchPeople(scope, "ada");
+    if (!ada) throw new Error("expected Ada");
+
+    const added = await store.addFact(scope, ada.id, {
+      kind: "birthday",
+      value: "July 21",
+      status: "captured",
+      sourceKind: "conversation",
+      sourceRef: "chat 42",
+      quote: "Ada's birthday is July 21",
+    });
+    expect(added.status).toBe("added");
+    expect((await store.getPerson(scope, ada.id))?.facts).toMatchObject([
+      { kind: "birthday", value: "--07-21", status: "captured", source: { kind: "conversation", ref: "chat 42" } },
+    ]);
+    if (added.status !== "added") throw new Error("expected added");
+
+    expect(await store.removeFact(scope, added.factId)).toBe(true);
+    expect((await store.getPerson(scope, ada.id))?.facts).toEqual([]);
+    const again = await store.addFact(scope, ada.id, {
+      kind: "birthday",
+      value: "1990-07-21",
+      sourceKind: "conversation",
+    });
+    expect(again.status).toBe("removed_before");
+    await store.importFile(scope, {
+      label: "ada-with-birthday.vcf",
+      text: text.replace("END:VCARD", "BDAY:1990-07-21\nEND:VCARD"),
+    });
+    expect((await store.getPerson(scope, ada.id))?.facts).toEqual([]);
+
+    expect(await store.restoreFact(scope, added.factId)).toBe(true);
+    expect((await store.getPerson(scope, ada.id))?.facts.map((f) => f.status)).toEqual(["confirmed"]);
+    expect((await store.addFact(scope, ada.id, { kind: "birthday", value: "someday", sourceKind: "manual" })).status).toBe(
+      "invalid",
+    );
+    await store.close();
+  });
+
+  test("two people's networks in one database never mix", async () => {
+    const { store } = await freshStore(driver);
+    const alice = await store.createScope("acme", "alice");
+    const bob = await store.createScope("acme", "bob");
+    const text = await fixture("vcard/apple-3.0.vcf");
+    await store.importFile(alice, { label: "alice.vcf", text });
+    // Bob's copy of the same file is his own import, not "already imported".
+    expect((await store.importFile(bob, { label: "bob.vcf", text })).status).toBe("imported");
+    const alicePeople = await store.searchPeople(alice, "");
+    const bobPeople = await store.searchPeople(bob, "");
+    expect(alicePeople.map((p) => p.name)).toEqual(bobPeople.map((p) => p.name));
+    expect(alicePeople.map((p) => p.id)).not.toContain(bobPeople[0]?.id);
+    const bobsSam = bobPeople.find((p) => p.name === "Sam Rivera");
+    expect(bobsSam && (await store.getPerson(alice, bobsSam.id))).toBeNull();
+    expect(bobsSam && (await store.addFact(alice, bobsSam.id, { kind: "note", value: "x", sourceKind: "manual" }).catch((e: Error) => e.message))).toBe(
+      `No person ${bobsSam?.id}`,
+    );
+    await store.close();
+  });
+
+  test("an export reads back in: vCard to vCard, and CSV as a table", async () => {
+    const { store, scope } = await freshStore(driver);
+    await importAll(store, scope);
+    const people = await store.allPeople(scope);
+    const vcard = exportPeople(people, "vcard");
+    const back = importContactFile(vcard);
+    expect(back.format).toBe("vcard");
+    expect(back.records.map((r) => r.displayName)).toEqual(people.map((p) => p.name));
+    const sam = back.records.find((r) => r.displayName === "Sam Rivera");
+    expect(sam?.emails.sort()).toEqual(["sam.rivera@example.net", "sam@example.org"]);
+    expect(sam?.facts).toContainEqual({ kind: "birthday", value: "19850303" });
+    const csv = exportPeople(people, "csv");
+    expect(csv.split("\r\n")[0]).toBe("Name,Emails,Phones,LinkedIn,Company,Title,Birthday,Location,Notes,Ambit ID");
+    const json = JSON.parse(exportPeople(people, "json"));
+    expect(json).toMatchObject({ format: "ambit-export", version: 1 });
+    expect(json.people).toHaveLength(6);
+    await store.close();
+  });
+});
