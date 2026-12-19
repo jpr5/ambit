@@ -519,7 +519,7 @@ describe("mail and calendar read through the client's own connectors", () => {
     const prompt = await env.client.getPrompt({ name: "catch_up" });
     const body = prompt.messages[0]?.content;
     expect(body && "text" in body ? body.text : "").toContain(
-      "Never read or pass a message body",
+      "never read or pass a message body",
     );
   });
 });

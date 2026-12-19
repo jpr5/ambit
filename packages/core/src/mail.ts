@@ -115,6 +115,24 @@ export function isAutomatedAddress(email: string): boolean {
   );
 }
 
+/**
+ * Local parts of shared and role mailboxes: a team, a function or a desk, not one person. The
+ * standard names (RFC 2142) and the ones companies most often use. Mail copied to your team's
+ * privacy@ or sent to a vendor's support@ is not a relationship with someone.
+ */
+const SHARED =
+  /^(info|contact|contactus|hello|hi|team|office|admin|administrator|support|supportmail|help|helpdesk|service|customerservice|customer-service|care|sales|marketing|billing|accounting|accounts|finance|invoices?|payments|ops|operations|devops|engops|it|security|privacy|legal|compliance|abuse|hostmaster|webmaster|noc|dmarc|hr|people|careers|jobs|recruiting|talent|press|media|pr|partners|partnerships|feedback|enquiries|inquiries|events|community)([+].*)?$/;
+
+/** Whether an address is a shared or role mailbox rather than one person's. */
+export function isSharedMailbox(email: string): boolean {
+  return SHARED.test(email.slice(0, email.indexOf("@")).toLowerCase());
+}
+
+/** Whether an address can stand for a person in your network. */
+export function isPersonAddress(email: string): boolean {
+  return !isAutomatedAddress(email) && !isSharedMailbox(email);
+}
+
 export type MailRules = {
   /** More counterparts than this makes it a broadcast, not a conversation. */
   maxRecipients: number;
@@ -193,11 +211,15 @@ export function interactionFromMail(
   const sentByMe =
     myAddresses.has(from.email) || (message.labels?.includes("SENT") ?? false);
   const others = (sentByMe ? recipients : [from]).filter(
-    (a) => !myAddresses.has(a.email) && !isAutomatedAddress(a.email),
+    (a) => !myAddresses.has(a.email) && isPersonAddress(a.email),
   );
   const counterparts = [...new Map(others.map((a) => [a.email, a])).values()];
   if (counterparts.length === 0)
-    return { skipped: sentByMe ? "only to yourself" : "automated sender" };
+    return {
+      skipped: sentByMe
+        ? "only to yourself or shared mailboxes"
+        : "not from a person",
+    };
   if (sentByMe && counterparts.length > rules.maxRecipients) {
     return { skipped: `${counterparts.length} recipients` };
   }
@@ -256,7 +278,7 @@ export function interactionFromEvent(
     return { skipped: `${people.length} attendees` };
   const counterparts = people.flatMap((a) => {
     const email = normalizeEmail(a.email);
-    return email && !isAutomatedAddress(email)
+    return email && isPersonAddress(email)
       ? [{ email, name: a.name?.trim() || null }]
       : [];
   });

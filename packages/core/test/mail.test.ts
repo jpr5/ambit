@@ -5,6 +5,7 @@ import {
   interactionFromEvent,
   interactionFromMail,
   isAutomatedAddress,
+  isSharedMailbox,
   type MailHeaders,
   parseAddressList,
 } from "../src";
@@ -81,7 +82,60 @@ test("machines are told from people", () => {
   }
 });
 
+test("shared and role mailboxes are told from people", () => {
+  for (const email of [
+    "privacy@example.com",
+    "ops@example.com",
+    "Support@example.org",
+    "billing+eu@example.net",
+    "info@example.com",
+  ]) {
+    expect(isSharedMailbox(email)).toBe(true);
+  }
+  for (const email of [
+    "sam@example.org",
+    "sam.support@example.com",
+    "opsahl@example.com",
+    "helen@example.net",
+  ]) {
+    expect(isSharedMailbox(email)).toBe(false);
+  }
+});
+
 describe("interactionFromMail", () => {
+  // Found on a real mailbox: replies copied to the team's privacy@ alias made privacy@ the third
+  // strongest relationship, and a vendor's ops@ and support@ desks came next.
+  test("a shared mailbox you copy is not a person, and mail only to one is not a conversation", () => {
+    expect(
+      interactionFromMail(
+        mail({
+          From: "Me <me@example.com>",
+          To: "Robin Hale <robin@example.net>",
+          Cc: "Privacy <privacy@example.com>, Operations <ops@example.com>",
+        }),
+        ME,
+      ),
+    ).toMatchObject({
+      direction: "sent",
+      counterparts: [{ email: "robin@example.net", name: "Robin Hale" }],
+    });
+    expect(
+      interactionFromMail(
+        mail({ From: "me@example.com", To: "Support <support@example.org>" }),
+        ME,
+      ),
+    ).toEqual({ skipped: "only to yourself or shared mailboxes" });
+    expect(
+      interactionFromMail(
+        mail({
+          From: "Help Desk <helpdesk@example.org>",
+          To: "me@example.com",
+        }),
+        ME,
+      ),
+    ).toEqual({ skipped: "not from a person" });
+  });
+
   test("mail you sent counts for each person you sent it to, and may add them to your network", () => {
     expect(
       interactionFromMail(
@@ -167,7 +221,7 @@ describe("interactionFromMail", () => {
     [
       { From: "noreply@example.com", To: "me@example.com" },
       undefined,
-      "automated sender",
+      "not from a person",
     ],
     [
       { From: "x@example.com", To: "me@example.com" },
@@ -177,7 +231,7 @@ describe("interactionFromMail", () => {
     [
       { From: "me@example.com", To: "me.personal@example.net" },
       undefined,
-      "only to yourself",
+      "only to yourself or shared mailboxes",
     ],
     [{ To: "me@example.com" }, undefined, "no sender"],
   ])("%p is skipped: %p", (headers, labels, why) => {
@@ -261,5 +315,28 @@ describe("interactionFromEvent", () => {
     expect(
       interactionFromEvent(event(overrides as Partial<CalendarEvent>), ME),
     ).toEqual({ skipped: why });
+  });
+});
+
+test("a team list invited to a meeting is not a person in it", () => {
+  const found = interactionFromEvent(
+    {
+      id: "e1",
+      start: AT,
+      title: "Review",
+      attendees: [
+        { email: "me@example.com", self: true, response: "accepted" },
+        { email: "sam@example.org", name: "Sam Rivera", response: "accepted" },
+        {
+          email: "team@example.org",
+          name: "Everyone",
+          response: "needsAction",
+        },
+      ],
+    },
+    ME,
+  );
+  expect(found).toMatchObject({
+    counterparts: [{ email: "sam@example.org", name: "Sam Rivera" }],
   });
 });

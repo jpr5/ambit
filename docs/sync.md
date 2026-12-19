@@ -112,6 +112,10 @@ The rules live in `packages/core/src/mail.ts` and are the same everywhere Ambit 
 - **Skipped:** mailing lists (`List-Id`, `List-Unsubscribe`), bulk mail (`Precedence`), automatic
   replies (`Auto-Submitted`), addresses like `noreply@` and `notifications@`, Gmail's Promotions,
   Social, Updates and Forums tabs, spam, trash and drafts, and mail to more than 15 people.
+- **Shared mailboxes are not people.** A team's or a desk's address, such as `privacy@`, `ops@`,
+  `support@`, `info@` or `billing@`, is left out of mail and meetings, so copying your team's alias
+  doesn't make it a relationship. Someone who writes from one (a founder on `info@`) isn't picked
+  up that way; add them as a contact.
 - **Meetings** count for everyone who came, and can add them. Rooms, people who declined,
   cancelled and all-day events, meetings you declined, and meetings of more than 15 people are left
   out. Meetings in the next two weeks become each person's "next meeting".
