@@ -28,3 +28,57 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
       - run: bun run typecheck
       - run: bun test
+
+  postgres:
+    name: Store on Postgres
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ambit
+          POSTGRES_DB: ambit_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ambit"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AMBIT_TEST_POSTGRES_URL: postgres://ambit@localhost:5432/ambit_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install
+      - run: bun test packages/store
+
+  binary:
+    name: Binary (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install
+      - run: bun run build
+      - name: The binary imports and answers
+        shell: bash
+        run: |
+          bin=./dist/ambit
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          "$bin" --version
+          "$bin" --db "$RUNNER_TEMP/ambit.db" import fixtures/vcard/apple-3.0.vcf
+          "$bin" --db "$RUNNER_TEMP/ambit.db" person "Sam Rivera" | grep -q "VP Engineering"

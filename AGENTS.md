@@ -23,6 +23,11 @@ imports (`bun:*`, `node:*`), so it stays plain TypeScript.
 **Bun only.** The app runs on Bun and ships as compiled binaries. Use Bun's built-ins (`bun:sqlite`,
 `Bun.SQL`, `Bun.secrets`, `bun test`) before adding a dependency.
 
+**Every query runs on SQLite and Postgres.** Write `?` placeholders (never a literal `?` in SQL),
+`BIGINT` for times, `ON CONFLICT ... DO NOTHING`. Every query filters on `tenant_id` and
+`owner_id`. Schema changes are a new migration in `packages/store/src/migrations.ts`; never edit one
+that has shipped. Run the store's tests on Postgres too: `AMBIT_TEST_POSTGRES_URL=... bun test packages/store`.
+
 **Tests prove it works.** Test the behaviour through the real path a person or the system takes:
 an import of a real-shaped file, a query against a real database. No mock-heavy tests that pass while
 the real thing fails. Every bug fix gets a regression test that fails before the fix.
@@ -38,6 +43,9 @@ it exists and where it came from, and the person can undo it.
 | --- | --- |
 | `packages/core` | `@ambit/core`: the model, normalising, matching people, relationship scores, IDs, facts. No I/O. |
 | `packages/importers` | `@ambit/importers`: vCard, LinkedIn, Google Contacts and Outlook files into records the core understands. |
+| `packages/store` | `@ambit/store`: the database, on SQLite or Postgres. Every query is scoped by tenant and owner. |
+| `packages/mcp` | `@ambit/mcp`: the MCP server over stdio, and its tools. |
+| `packages/cli` | `@ambit/cli`: the `ambit` command. `bun run build` compiles it to `dist/ambit`. |
 | `fixtures/` | Invented sample files for tests, in each source's real layout. |
 | `docs/` | How things work: matching, scoring. |
 
