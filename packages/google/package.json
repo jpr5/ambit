@@ -1,0 +1,20 @@
+{
+  "name": "@ambit/google",
+  "version": "0.0.0",
+  "description": "Ambit's Google connector: sign-in on your own computer, then Gmail headers and Calendar events into interactions.",
+  "license": "Elastic-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ambit/core": "workspace:*",
+    "@ambit/store": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@^7.0.2"
+  }
+}

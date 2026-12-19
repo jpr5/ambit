@@ -5,10 +5,15 @@ export { MIGRATIONS } from "./migrations";
 export {
   type AddFactResult,
   AmbitStore,
+  type Closeness,
+  type Connection,
   type FactSourceKind,
   type FactStatus,
   type ImportReport,
+  type InteractionReport,
   type PersonSummary,
   type PersonView,
+  type Relationship,
+  type ReviewItem,
   type StoreOptions,
 } from "./store";

@@ -1,0 +1,267 @@
+/**
+ * Connecting Google and syncing it, end to end: a real sign-in through the loopback server, real
+ * HTTP to a fake Google that answers and refuses like the real one, and a real database.
+ */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { AmbitStore, openSqlite } from "@ambit/store";
+import { connectGoogle, disconnectGoogle, GoogleAuthError, memorySecrets, syncConnection } from "../src";
+import { fakeGoogle } from "./fake-google";
+
+const DAY = 86_400_000;
+const NOW = Date.UTC(2026, 11, 18, 12);
+const ago = (days: number) => NOW - days * DAY;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+let google: ReturnType<typeof fakeGoogle>;
+beforeEach(() => {
+  google = fakeGoogle();
+});
+afterEach(() => google.stop());
+
+/** The person's browser: follows Google's redirect back to Ambit's loopback server. */
+const browser = async (url: string) => {
+  await fetch(url);
+};
+
+async function setUp() {
+  let t = NOW;
+  const store = await AmbitStore.open(openSqlite(":memory:"), { now: () => t++ });
+  const scope = await store.localScope();
+  const secrets = memorySecrets();
+  return { store, scope, secrets };
+}
+
+async function connected() {
+  const env = await setUp();
+  const connection = await connectGoogle(env.store, env.scope, env.secrets, google.client, {
+    endpoints: google.endpoints,
+    open: browser,
+  });
+  return { ...env, connection };
+}
+
+function mailbox() {
+  google.addMessage({
+    id: "sent-1",
+    at: ago(3),
+    labels: ["SENT"],
+    headers: { From: "Me <me@example.com>", To: "Robin Hale <robin@example.net>", Subject: "Intro" },
+  });
+  google.addMessage({
+    id: "in-1",
+    at: ago(2),
+    headers: { From: "Robin Hale <robin@example.net>", To: "me@example.com", Subject: "Re: Intro" },
+  });
+  google.addMessage({
+    id: "in-2",
+    at: ago(5),
+    headers: { From: "Unknown Person <unknown@example.org>", To: "me@example.com" },
+  });
+  google.addMessage({
+    id: "news",
+    at: ago(1),
+    headers: { From: "Weekly <weekly@example.com>", To: "me@example.com", "List-Unsubscribe": "<mailto:u@example.com>" },
+  });
+  google.addMessage({
+    id: "promo",
+    at: ago(4),
+    labels: ["INBOX", "CATEGORY_PROMOTIONS"],
+    headers: { From: "shop@example.com", To: "me@example.com" },
+  });
+  google.addMessage({
+    id: "old",
+    at: ago(400),
+    labels: ["SENT"],
+    headers: { From: "me@example.com", To: "Long Ago <longago@example.net>" },
+  });
+  google.addEvent({
+    id: "past",
+    summary: "Coffee",
+    start: { dateTime: iso(ago(6)) },
+    attendees: [
+      { email: "me@example.com", self: true, responseStatus: "accepted" },
+      { email: "sam@example.org", displayName: "Sam Rivera", responseStatus: "accepted" },
+      { email: "room@resource.example.com", resource: true, responseStatus: "accepted" },
+    ],
+  });
+  google.addEvent({
+    id: "soon",
+    summary: "Planning",
+    start: { dateTime: iso(NOW + 3 * DAY) },
+    attendees: [
+      { email: "me@example.com", self: true, responseStatus: "accepted" },
+      { email: "sam@example.org", responseStatus: "needsAction" },
+    ],
+  });
+  google.addEvent({ id: "holiday", summary: "Holiday", start: { date: "2026-12-10" } });
+  google.addEvent({
+    id: "off",
+    status: "cancelled",
+    start: { dateTime: iso(ago(8)) },
+    attendees: [{ email: "me@example.com", self: true }, { email: "sam@example.org" }],
+  });
+}
+
+describe("connecting", () => {
+  test("signs in through the browser and keeps the tokens out of the database", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    expect(connection).toMatchObject({ provider: "google", account: "me@example.com", status: "connected" });
+    expect(connection.settings).toMatchObject({ clientId: "desktop-client" });
+    const saved = secrets.all();
+    expect(Object.keys(saved).sort()).toEqual([
+      "google:me@example.com:client-secret",
+      "google:me@example.com:refresh-token",
+    ]);
+    const rows = JSON.stringify(await store.connections(scope));
+    for (const value of Object.values(saved)) expect(rows).not.toContain(value);
+  });
+
+  test("a refused consent screen connects nothing", async () => {
+    const { store, scope, secrets } = await setUp();
+    google.denyNextSignIn();
+    await expect(
+      connectGoogle(store, scope, secrets, google.client, { endpoints: google.endpoints, open: browser }),
+    ).rejects.toBeInstanceOf(GoogleAuthError);
+    expect(await store.connections(scope)).toEqual([]);
+    expect(secrets.all()).toEqual({});
+  });
+});
+
+describe("syncing", () => {
+  test("reads a year of headers and the calendar, by the rules, and adds only people you wrote to or met", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    await store.importFile(scope, {
+      label: "contacts.vcf",
+      text: "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Sam Rivera\r\nEMAIL:sam@example.org\r\nEND:VCARD\r\n",
+    });
+    mailbox();
+    const report = await syncConnection(store, scope, secrets, connection, { endpoints: google.endpoints, now: () => NOW });
+
+    expect(report.complete).toBe(true);
+    expect(report.mail).toEqual({ messages: 5, skipped: 2, added: 2, newPeople: 1, unknownSkipped: 1 });
+    expect(report.meetings).toMatchObject({ events: 4, skipped: 2, added: 2, newPeople: 0 });
+
+    const names = (await store.searchPeople(scope, "")).map((p) => p.name);
+    expect(names).toEqual(["Robin Hale", "Sam Rivera"]);
+
+    const [robin] = await store.searchPeople(scope, "Robin");
+    expect((await store.relationship(scope, robin?.id ?? "", NOW))?.computed.window).toMatchObject({
+      emailsSent: 1,
+      emailsReceived: 1,
+    });
+    const [sam] = await store.searchPeople(scope, "Sam Rivera");
+    const samNow = await store.relationship(scope, sam?.id ?? "", NOW);
+    expect(samNow?.computed.window).toMatchObject({ meetings: 1 });
+    expect(samNow?.nextMeeting).toEqual({ at: NOW + 3 * DAY, subject: "Planning" });
+
+    // Only what the metadata scope allows was asked for.
+    const gmailCalls = google.requests.filter((r) => r.path.startsWith("/gmail/"));
+    expect(gmailCalls.some((r) => r.params.has("q"))).toBe(false);
+    const gets = gmailCalls.filter((r) => r.path.includes("/messages/"));
+    expect(new Set(gets.map((r) => r.params.get("format")))).toEqual(new Set(["metadata"]));
+
+    expect((await store.connections(scope))[0]).toMatchObject({ lastSyncedAt: NOW, lastError: null });
+  });
+
+  test("a first sync stopped part way carries on where it stopped, and counts nothing twice", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    mailbox();
+    const first = await syncConnection(store, scope, secrets, connection, {
+      endpoints: google.endpoints,
+      now: () => NOW,
+      maxMessages: 2,
+    });
+    expect(first.complete).toBe(false);
+    const [resumed] = await store.connections(scope);
+    // Sent mail is done; the pass over everything is next.
+    expect(resumed?.state).toMatchObject({ gmail: { historyId: null, full: { phase: "all", pageToken: null } } });
+
+    const second = await syncConnection(store, scope, secrets, resumed ?? connection, {
+      endpoints: google.endpoints,
+      now: () => NOW,
+    });
+    expect(second.complete).toBe(true);
+    expect(first.mail.added + second.mail.added).toBe(2);
+    expect(first.mail.messages + second.mail.messages).toBe(5);
+  });
+
+  test("later syncs read only new mail, and read the year again when Google's history has expired", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    mailbox();
+    await syncConnection(store, scope, secrets, connection, { endpoints: google.endpoints, now: () => NOW });
+
+    google.addMessage({
+      id: "sent-2",
+      at: NOW,
+      labels: ["SENT"],
+      headers: { From: "me@example.com", To: "Ada Park <ada@example.com>" },
+    });
+    let [current] = await store.connections(scope);
+    const later = await syncConnection(store, scope, secrets, current ?? connection, {
+      endpoints: google.endpoints,
+      now: () => NOW,
+    });
+    expect(later.mail).toMatchObject({ messages: 1, added: 1, newPeople: 1 });
+
+    google.forgetHistory();
+    [current] = await store.connections(scope);
+    const again = await syncConnection(store, scope, secrets, current ?? connection, {
+      endpoints: google.endpoints,
+      now: () => NOW,
+    });
+    expect(again.mail).toMatchObject({ added: 0, newPeople: 0 });
+  });
+
+  test("a cancelled upcoming meeting is gone after the next sync", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    mailbox();
+    await syncConnection(store, scope, secrets, connection, { endpoints: google.endpoints, now: () => NOW });
+    google.cancelEvent("soon");
+    const [current] = await store.connections(scope);
+    await syncConnection(store, scope, secrets, current ?? connection, { endpoints: google.endpoints, now: () => NOW + 1000 });
+    const [sam] = await store.searchPeople(scope, "sam@example.org");
+    expect((await store.relationship(scope, sam?.id ?? "", NOW))?.nextMeeting).toBeNull();
+  });
+
+  test("an expired access token is renewed, and a rate limit is waited out", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    mailbox();
+    google.expireAccessTokens();
+    google.rateLimit("/gmail/v1/users/me/messages", 2);
+    const waits: number[] = [];
+    const report = await syncConnection(store, scope, secrets, connection, {
+      endpoints: google.endpoints,
+      now: () => NOW,
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+    });
+    expect(report.complete).toBe(true);
+    expect(waits).toHaveLength(2);
+    expect(waits.every((ms) => ms >= 1000)).toBe(true);
+  });
+
+  test("a revoked sign-in marks the account to connect again, and says so", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    google.revokeAll();
+    await expect(
+      syncConnection(store, scope, secrets, connection, { endpoints: google.endpoints, now: () => NOW }),
+    ).rejects.toMatchObject({ code: "invalid_grant" });
+    expect((await store.connections(scope))[0]).toMatchObject({
+      status: "error",
+      lastError: "Google sign-in expired or was revoked: connect again",
+    });
+  });
+
+  test("disconnecting revokes the sign-in, removes it from the keychain, and can forget the mail", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    mailbox();
+    await syncConnection(store, scope, secrets, connection, { endpoints: google.endpoints, now: () => NOW });
+    expect(await disconnectGoogle(store, scope, secrets, connection, { forget: true })).toEqual({ forgotten: 4 });
+    expect(secrets.all()).toEqual({});
+    expect(google.requests.some((r) => r.path === "/revoke")).toBe(true);
+    // Robin, added by mail you sent, stays; what the mail said about them goes.
+    const [robin] = await store.searchPeople(scope, "Robin");
+    expect((await store.relationship(scope, robin?.id ?? "", NOW))?.score).toBe(0);
+  });
+});

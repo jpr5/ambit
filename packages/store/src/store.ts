@@ -1070,9 +1070,11 @@ export class AmbitStore {
   async recordInteractions(scope: Scope, sourceId: string, found: readonly FoundInteraction[]): Promise<InteractionReport> {
     const report: InteractionReport = { added: 0, newPeople: 0, unknownSkipped: 0 };
     if (found.length === 0) return report;
+    // Mail you sent and meetings first: a reply in the same batch then finds the person they added.
+    const ordered = [...found].sort((a, b) => Number(b.mayCreatePeople) - Number(a.mayCreatePeople));
     return this.db.transaction(async (tx) => {
       const index = this.index(scope, tx);
-      for (const interaction of found) {
+      for (const interaction of ordered) {
         for (const counterpart of interaction.counterparts) {
           const record = emptyContact(`${interaction.kind} ${interaction.externalId}`);
           record.displayName = counterpart.name;
@@ -1109,6 +1111,38 @@ export class AmbitStore {
       }
       return report;
     });
+  }
+
+  /** Which of these ids from a source are already recorded, so a sync can skip fetching them again. */
+  async recordedExternalIds(scope: Scope, sourceId: string, externalIds: readonly string[]): Promise<Set<string>> {
+    const known = new Set<string>();
+    for (let i = 0; i < externalIds.length; i += 500) {
+      const chunk = externalIds.slice(i, i + 500);
+      const rows = await this.db.all<{ external_id: string }>(
+        `SELECT DISTINCT external_id FROM interactions WHERE source_id = ? AND tenant_id = ? AND owner_id = ?
+           AND external_id IN (${chunk.map(() => "?").join(", ")})`,
+        [sourceId, scope.tenantId, scope.ownerId, ...chunk],
+      );
+      for (const row of rows) known.add(row.external_id);
+    }
+    return known;
+  }
+
+  /**
+   * Drop this source's interactions after a time, so a sync can list them again as they now stand:
+   * a calendar's future meetings move and get cancelled.
+   */
+  async forgetInteractionsAfter(
+    scope: Scope,
+    sourceId: string,
+    kind: Interaction["kind"],
+    after: number,
+  ): Promise<number> {
+    const deleted = await this.db.all(
+      "DELETE FROM interactions WHERE source_id = ? AND kind = ? AND at > ? AND tenant_id = ? AND owner_id = ? RETURNING id",
+      [sourceId, kind, after, scope.tenantId, scope.ownerId],
+    );
+    return deleted.length;
   }
 
   // Relationships: scores, closeness, going cold.
