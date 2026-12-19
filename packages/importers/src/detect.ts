@@ -29,19 +29,32 @@ export class UnrecognizedContactFileError extends Error {
 
 /** Read a contact file of any supported format. */
 export function importContactFile(text: string): ContactFileImport {
-  if (/^\s*BEGIN:VCARD\s*$/im.test(text.replace(/^\uFEFF/, "").slice(0, 4096))) {
+  if (
+    /^\s*BEGIN:VCARD\s*$/im.test(text.replace(/^\uFEFF/, "").slice(0, 4096))
+  ) {
     const { records, warnings } = parseVCards(text);
     return { format: "vcard", records, warnings };
   }
 
   // LinkedIn first: its header row sits below a note, so it is looked for, not assumed at row 1.
   const linkedin = readTable(text, "Connected On");
-  if (linkedin?.headers.includes("URL") && linkedin.headers.includes("First Name")) {
-    return { format: "linkedin", records: fromLinkedIn(linkedin), warnings: [] };
+  if (
+    linkedin?.headers.includes("URL") &&
+    linkedin.headers.includes("First Name")
+  ) {
+    return {
+      format: "linkedin",
+      records: fromLinkedIn(linkedin),
+      warnings: [],
+    };
   }
 
   const google = readTable(text, "E-mail 1 - Value");
-  if (google && (google.headers.includes("Labels") || google.headers.includes("Group Membership"))) {
+  if (
+    google &&
+    (google.headers.includes("Labels") ||
+      google.headers.includes("Group Membership"))
+  ) {
     return { format: "google", records: fromGoogle(google), warnings: [] };
   }
 
@@ -50,7 +63,9 @@ export function importContactFile(text: string): ContactFileImport {
     const records = fromOutlook(outlook);
     const unreadDates = records.flatMap((record) =>
       record.facts
-        .filter((fact) => fact.kind === "birthday" || fact.kind === "anniversary")
+        .filter(
+          (fact) => fact.kind === "birthday" || fact.kind === "anniversary",
+        )
         .filter((fact) => /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(fact.value))
         .map(() => record.sourceRef),
     );

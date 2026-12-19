@@ -19,7 +19,10 @@ export function valuesOf(
 }
 
 /** The first non-empty value among these column names. */
-export function first(values: Map<string, string>, ...headers: string[]): string | null {
+export function first(
+  values: Map<string, string>,
+  ...headers: string[]
+): string | null {
   for (const header of headers) {
     const value = values.get(header);
     if (value) return value;
@@ -28,7 +31,9 @@ export function first(values: Map<string, string>, ...headers: string[]): string
 }
 
 /** Non-empty parts joined with a space, or null when there are none. */
-export function joinName(...parts: (string | null | undefined)[]): string | null {
+export function joinName(
+  ...parts: (string | null | undefined)[]
+): string | null {
   const joined = parts
     .map((part) => part?.trim() ?? "")
     .filter(Boolean)

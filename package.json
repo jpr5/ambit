@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "format": "biome format --write .",
+    "format:check": "biome format .",
     "lint": "biome lint .",
     "typecheck": "bun run --filter '*' typecheck",
     "test": "bun test",

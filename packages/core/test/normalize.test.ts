@@ -30,10 +30,22 @@ describe("workDomain", () => {
 
 describe("normalizeLinkedInUrl", () => {
   test.each([
-    ["https://www.linkedin.com/in/samrivera/", "https://www.linkedin.com/in/samrivera"],
-    ["http://uk.linkedin.com/in/SamRivera?trk=profile", "https://www.linkedin.com/in/samrivera"],
-    ["linkedin.com/in/sam-rivera-12345", "https://www.linkedin.com/in/sam-rivera-12345"],
-    ["https://www.linkedin.com/in/jos%C3%A9-n%C3%BA%C3%B1ez", "https://www.linkedin.com/in/jos%C3%A9-n%C3%BA%C3%B1ez"],
+    [
+      "https://www.linkedin.com/in/samrivera/",
+      "https://www.linkedin.com/in/samrivera",
+    ],
+    [
+      "http://uk.linkedin.com/in/SamRivera?trk=profile",
+      "https://www.linkedin.com/in/samrivera",
+    ],
+    [
+      "linkedin.com/in/sam-rivera-12345",
+      "https://www.linkedin.com/in/sam-rivera-12345",
+    ],
+    [
+      "https://www.linkedin.com/in/jos%C3%A9-n%C3%BA%C3%B1ez",
+      "https://www.linkedin.com/in/jos%C3%A9-n%C3%BA%C3%B1ez",
+    ],
     ["https://www.linkedin.com/company/acme", null],
     ["https://example.com/in/samrivera", null],
     ["", null],

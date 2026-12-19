@@ -35,13 +35,22 @@ function isLeap(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 }
 
-function formatDate(year: number | null, month: number, day: number): string | null {
+function formatDate(
+  year: number | null,
+  month: number,
+  day: number,
+): string | null {
   if (month < 1 || month > 12 || day < 1) return null;
-  const max = month === 2 && year !== null && !isLeap(year) ? 28 : (DAYS_IN_MONTH[month - 1] ?? 0);
+  const max =
+    month === 2 && year !== null && !isLeap(year)
+      ? 28
+      : (DAYS_IN_MONTH[month - 1] ?? 0);
   if (day > max) return null;
   const mm = String(month).padStart(2, "0");
   const dd = String(day).padStart(2, "0");
-  return year === null ? `--${mm}-${dd}` : `${String(year).padStart(4, "0")}-${mm}-${dd}`;
+  return year === null
+    ? `--${mm}-${dd}`
+    : `${String(year).padStart(4, "0")}-${mm}-${dd}`;
 }
 
 /**
@@ -63,13 +72,20 @@ export function normalizeDate(raw: string): string | null {
   m = /^([A-Za-z.]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?$/.exec(text);
   if (m) {
     const month = monthNumber(m[1] ?? "");
-    return month ? formatDate(m[3] ? Number(m[3]) : null, month, Number(m[2])) : null;
+    return month
+      ? formatDate(m[3] ? Number(m[3]) : null, month, Number(m[2]))
+      : null;
   }
   // "3 March", "3 March 1985", "3rd of March"
-  m = /^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([A-Za-z.]+),?(?:\s+(\d{4}))?$/.exec(text);
+  m =
+    /^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([A-Za-z.]+),?(?:\s+(\d{4}))?$/.exec(
+      text,
+    );
   if (m) {
     const month = monthNumber(m[2] ?? "");
-    return month ? formatDate(m[3] ? Number(m[3]) : null, month, Number(m[1])) : null;
+    return month
+      ? formatDate(m[3] ? Number(m[3]) : null, month, Number(m[1]))
+      : null;
   }
   return null;
 }
@@ -80,7 +96,10 @@ const DATED: ReadonlySet<FactKind> = new Set(["birthday", "anniversary"]);
  * A fact's value as it is stored and shown: dates normalised, whitespace tidied. Null when a dated
  * fact's value is not a date.
  */
-export function normalizeFactValue(kind: FactKind, value: string): string | null {
+export function normalizeFactValue(
+  kind: FactKind,
+  value: string,
+): string | null {
   if (DATED.has(kind)) return normalizeDate(value);
   // Notes keep their lines; everything else is one line.
   const tidy =
@@ -107,6 +126,9 @@ export function factKey(kind: FactKind, value: string): string | null {
 }
 
 /** Whether `candidate` says more than `current` about the same date: it has the year. */
-export function isMoreSpecificDate(current: string, candidate: string): boolean {
+export function isMoreSpecificDate(
+  current: string,
+  candidate: string,
+): boolean {
   return current.startsWith("--") && !candidate.startsWith("--");
 }

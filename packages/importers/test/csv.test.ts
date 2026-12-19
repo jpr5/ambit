@@ -34,7 +34,10 @@ describe("parseCsv", () => {
 
 describe("readTable", () => {
   test("starts at the header row, skipping a note above it, and numbers rows as a spreadsheet does", () => {
-    const table = readTable('Notes:\n"something"\n\nName,Email\nSam,sam@example.org\n\n', "Email");
+    const table = readTable(
+      'Notes:\n"something"\n\nName,Email\nSam,sam@example.org\n\n',
+      "Email",
+    );
     expect(table?.headers).toEqual(["Name", "Email"]);
     expect(table?.rows).toEqual([
       {

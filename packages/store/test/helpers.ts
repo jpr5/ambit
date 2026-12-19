@@ -20,7 +20,9 @@ export const EVERY_FIXTURE = [
 
 export type Driver = { name: string; open: () => Promise<SqlDriver> };
 
-export const drivers: Driver[] = [{ name: "SQLite", open: async () => openSqlite(":memory:") }];
+export const drivers: Driver[] = [
+  { name: "SQLite", open: async () => openSqlite(":memory:") },
+];
 const postgresUrl = process.env.AMBIT_TEST_POSTGRES_URL;
 if (postgresUrl) {
   drivers.push({
@@ -40,12 +42,17 @@ export function steppingClock(start = Date.UTC(2026, 11, 18)) {
 }
 
 export async function freshStore(driver: Driver) {
-  const store = await AmbitStore.open(await driver.open(), { now: steppingClock() });
+  const store = await AmbitStore.open(await driver.open(), {
+    now: steppingClock(),
+  });
   const scope = await store.localScope();
   return { store, scope };
 }
 
-export async function importAll(store: AmbitStore, scope: Awaited<ReturnType<AmbitStore["localScope"]>>) {
+export async function importAll(
+  store: AmbitStore,
+  scope: Awaited<ReturnType<AmbitStore["localScope"]>>,
+) {
   for (const path of EVERY_FIXTURE) {
     await store.importFile(scope, { label: path, text: await fixture(path) });
   }

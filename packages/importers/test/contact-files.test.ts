@@ -7,7 +7,9 @@ const fixture = (path: string) =>
 
 describe("LinkedIn's Connections.csv", () => {
   test("an export with emails and companies", async () => {
-    const result = importContactFile(await fixture("linkedin/connections-full.csv"));
+    const result = importContactFile(
+      await fixture("linkedin/connections-full.csv"),
+    );
     expect(result.format).toBe("linkedin");
     expect(result.records[0]).toEqual({
       sourceRef: "row 5",
@@ -20,13 +22,21 @@ describe("LinkedIn's Connections.csv", () => {
       note: null,
       knownSince: "03 Mar 2019",
     });
-    expect(result.records[2]).toMatchObject({ displayName: "Chris Lee", roles: [], emails: [] });
+    expect(result.records[2]).toMatchObject({
+      displayName: "Chris Lee",
+      roles: [],
+      emails: [],
+    });
   });
 
   test("the reduced export LinkedIn sends after December 20, 2026", async () => {
-    const result = importContactFile(await fixture("linkedin/connections-reduced.csv"));
+    const result = importContactFile(
+      await fixture("linkedin/connections-reduced.csv"),
+    );
     expect(result.format).toBe("linkedin");
-    expect(result.records.map((r) => [r.displayName, r.linkedinUrl, r.knownSince])).toEqual([
+    expect(
+      result.records.map((r) => [r.displayName, r.linkedinUrl, r.knownSince]),
+    ).toEqual([
       ["Sam Rivera", "https://www.linkedin.com/in/samrivera", "03 Mar 2019"],
       ["Ada Park", "https://www.linkedin.com/in/ada-park-5150", "14 Jun 2022"],
     ]);
@@ -53,11 +63,16 @@ describe("Google Contacts CSV", () => {
       note: "Met at the robotics meetup.\nLikes oat milk.",
       knownSince: null,
     });
-    expect(result.records[1]?.facts).toContainEqual({ kind: "family", value: "child: Mateo Núñez" });
+    expect(result.records[1]?.facts).toContainEqual({
+      kind: "family",
+      value: "child: Mateo Núñez",
+    });
   });
 
   test("the older export's headers", async () => {
-    const result = importContactFile(await fixture("google/contacts-legacy.csv"));
+    const result = importContactFile(
+      await fixture("google/contacts-legacy.csv"),
+    );
     expect(result.format).toBe("google");
     expect(result.records[0]).toMatchObject({
       displayName: "Ada Park",
@@ -93,11 +108,15 @@ describe("Outlook CSV", () => {
 });
 
 test("a vCard file is recognised by its contents", async () => {
-  expect(importContactFile(await fixture("vcard/apple-3.0.vcf")).format).toBe("vcard");
+  expect(importContactFile(await fixture("vcard/apple-3.0.vcf")).format).toBe(
+    "vcard",
+  );
 });
 
 test("anything else is refused with what Ambit can read", () => {
-  expect(() => importContactFile("name,phone\nSam,555\n")).toThrow(UnrecognizedContactFileError);
+  expect(() => importContactFile("name,phone\nSam,555\n")).toThrow(
+    UnrecognizedContactFileError,
+  );
 });
 
 /**
@@ -117,16 +136,25 @@ describe("the same people across every source", () => {
   const people: Person[] = [];
   const index: PeopleIndex = {
     withIdentifier: async (kind, value) =>
-      people.filter((p) => (kind === "email" ? p.emails : p.linkedin).has(value)).map((p) => p.id),
+      people
+        .filter((p) => (kind === "email" ? p.emails : p.linkedin).has(value))
+        .map((p) => p.id),
     withNameAt: async (name, company) =>
-      people.filter((p) => p.name === name && p.companies.has(company)).map((p) => p.id),
+      people
+        .filter((p) => p.name === name && p.companies.has(company))
+        .map((p) => p.id),
     withNameAndPhone: async (name, phone) =>
-      people.filter((p) => p.name === name && p.phones.has(phone)).map((p) => p.id),
+      people
+        .filter((p) => p.name === name && p.phones.has(phone))
+        .map((p) => p.id),
   };
   const apply = async (record: ContactRecord) => {
     const plan = await planImport(index, record);
     if (plan.action === "skip") return plan;
-    let person = plan.action === "update" ? people.find((p) => p.id === plan.personId) : undefined;
+    let person =
+      plan.action === "update"
+        ? people.find((p) => p.id === plan.personId)
+        : undefined;
     if (!person) {
       person = {
         id: `p${people.length + 1}`,
@@ -139,7 +167,11 @@ describe("the same people across every source", () => {
       people.push(person);
     }
     for (const id of plan.keys.identifiers) {
-      const into = { email: person.emails, linkedin: person.linkedin, phone: person.phones }[id.kind];
+      const into = {
+        email: person.emails,
+        linkedin: person.linkedin,
+        phone: person.phones,
+      }[id.kind];
       into.add(id.value);
     }
     for (const key of plan.keys.companyKeys) person.companies.add(key);
@@ -156,7 +188,8 @@ describe("the same people across every source", () => {
       "vcard/contacts-4.0.vcf",
       "outlook/contacts.csv",
     ]) {
-      for (const record of importContactFile(await fixture(path)).records) await apply(record);
+      for (const record of importContactFile(await fixture(path)).records)
+        await apply(record);
     }
     const names = people.map((p) => p.name).sort();
     expect(names).toEqual([
@@ -168,11 +201,18 @@ describe("the same people across every source", () => {
       "unfinished card",
     ]);
     const sam = people.find((p) => p.name === "sam rivera");
-    expect([...(sam?.emails ?? [])].sort()).toEqual(["sam.rivera@example.net", "sam@example.org"]);
-    expect([...(sam?.linkedin ?? [])]).toEqual(["https://www.linkedin.com/in/samrivera"]);
+    expect([...(sam?.emails ?? [])].sort()).toEqual([
+      "sam.rivera@example.net",
+      "sam@example.org",
+    ]);
+    expect([...(sam?.linkedin ?? [])]).toEqual([
+      "https://www.linkedin.com/in/samrivera",
+    ]);
     // Ada: a LinkedIn profile from LinkedIn, matched by name and company to her Google entry's email.
     const ada = people.find((p) => p.name === "ada park");
-    expect([...(ada?.linkedin ?? [])]).toEqual(["https://www.linkedin.com/in/ada-park-5150"]);
+    expect([...(ada?.linkedin ?? [])]).toEqual([
+      "https://www.linkedin.com/in/ada-park-5150",
+    ]);
     expect([...(ada?.emails ?? [])]).toEqual(["ada@example.com"]);
     // Chris: only a LinkedIn profile on LinkedIn, then Outlook's address book adds his email.
     const chris = people.find((p) => p.name === "chris lee");

@@ -8,16 +8,30 @@
 import { ToolInputError, type ToolContext, TOOLS } from "./tools";
 
 /** Protocol versions this server speaks, newest first. */
-export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const;
+export const PROTOCOL_VERSIONS = [
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+] as const;
 
 const INSTRUCTIONS =
   "Ambit holds the user's own network of contacts: who they know, where those people work, how the user knows them, how often they are in touch, and facts such as birthdays. Use search_people or people_at_company to find people, then get_person for one person's details and where each detail came from; strongest_relationships and reconnect_suggestions for who they are close to and who has gone quiet. When the user tells you something about a person they know (a birthday, a child's name, a move, a new job), save it with remember_fact, quoting their words; when they say something is wrong, forget_fact. Save only what the user said, never your own guesses. What you save is held as captured until they confirm it. Everything here is the user's private data: use it to answer them, and do not share it elsewhere without being asked.";
 
 type JsonRpcId = string | number;
-type Request = { jsonrpc: "2.0"; id?: JsonRpcId; method: string; params?: Record<string, unknown> };
+type Request = {
+  jsonrpc: "2.0";
+  id?: JsonRpcId;
+  method: string;
+  params?: Record<string, unknown>;
+};
 type Response =
   | { jsonrpc: "2.0"; id: JsonRpcId | null; result: unknown }
-  | { jsonrpc: "2.0"; id: JsonRpcId | null; error: { code: number; message: string } };
+  | {
+      jsonrpc: "2.0";
+      id: JsonRpcId | null;
+      error: { code: number; message: string };
+    };
 
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;
@@ -36,12 +50,18 @@ export async function handleMessage(
   ctx: ToolContext,
   info: ServerInfo,
 ): Promise<Response | null> {
-  if (typeof message !== "object" || message === null || (message as Request).jsonrpc !== "2.0") {
+  if (
+    typeof message !== "object" ||
+    message === null ||
+    (message as Request).jsonrpc !== "2.0"
+  ) {
     return error(null, INVALID_REQUEST, "Not a JSON-RPC 2.0 message");
   }
   const request = message as Request;
   if (typeof request.method !== "string") {
-    return "id" in request ? error(request.id ?? null, INVALID_REQUEST, "No method") : null;
+    return "id" in request
+      ? error(request.id ?? null, INVALID_REQUEST, "No method")
+      : null;
   }
   if (request.id === undefined) return null; // a notification: initialized, cancelled, ...
   const { id } = request;
@@ -49,8 +69,13 @@ export async function handleMessage(
 
   switch (request.method) {
     case "initialize": {
-      const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
-      const protocolVersion = (PROTOCOL_VERSIONS as readonly string[]).includes(asked)
+      const asked =
+        typeof params.protocolVersion === "string"
+          ? params.protocolVersion
+          : "";
+      const protocolVersion = (PROTOCOL_VERSIONS as readonly string[]).includes(
+        asked,
+      )
         ? asked
         : PROTOCOL_VERSIONS[0];
       return {
@@ -59,7 +84,11 @@ export async function handleMessage(
         result: {
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: info.name, title: "Ambit", version: info.version },
+          serverInfo: {
+            name: info.name,
+            title: "Ambit",
+            version: info.version,
+          },
           instructions: INSTRUCTIONS,
         },
       };
@@ -71,18 +100,25 @@ export async function handleMessage(
         jsonrpc: "2.0",
         id,
         result: {
-          tools: TOOLS.map(({ name, title, description, inputSchema, annotations }) => ({
-            name,
-            title,
-            description,
-            inputSchema,
-            annotations,
-          })),
+          tools: TOOLS.map(
+            ({ name, title, description, inputSchema, annotations }) => ({
+              name,
+              title,
+              description,
+              inputSchema,
+              annotations,
+            }),
+          ),
         },
       };
     case "tools/call": {
       const tool = TOOLS.find((t) => t.name === params.name);
-      if (!tool) return error(id, INVALID_PARAMS, `Unknown tool: ${String(params.name)}`);
+      if (!tool)
+        return error(
+          id,
+          INVALID_PARAMS,
+          `Unknown tool: ${String(params.name)}`,
+        );
       const args =
         typeof params.arguments === "object" && params.arguments !== null
           ? (params.arguments as Record<string, unknown>)
@@ -90,13 +126,19 @@ export async function handleMessage(
       try {
         return { jsonrpc: "2.0", id, result: await tool.call(args, ctx) };
       } catch (e) {
-        if (e instanceof ToolInputError) return error(id, INVALID_PARAMS, e.message);
+        if (e instanceof ToolInputError)
+          return error(id, INVALID_PARAMS, e.message);
         // A failure inside the tool is reported to the model as a tool result, so it can recover.
         const message = e instanceof Error ? e.message : String(e);
         return {
           jsonrpc: "2.0",
           id,
-          result: { content: [{ type: "text", text: `Ambit could not do that: ${message}` }], isError: true },
+          result: {
+            content: [
+              { type: "text", text: `Ambit could not do that: ${message}` },
+            ],
+            isError: true,
+          },
         };
       }
     }
@@ -106,7 +148,11 @@ export async function handleMessage(
 }
 
 /** Decode one line and answer it. Batches (arrays) are answered element by element. */
-export async function handleLine(line: string, ctx: ToolContext, info: ServerInfo): Promise<string | null> {
+export async function handleLine(
+  line: string,
+  ctx: ToolContext,
+  info: ServerInfo,
+): Promise<string | null> {
   let decoded: unknown;
   try {
     decoded = JSON.parse(line);
@@ -114,9 +160,9 @@ export async function handleLine(line: string, ctx: ToolContext, info: ServerInf
     return JSON.stringify(error(null, PARSE_ERROR, "Not valid JSON"));
   }
   if (Array.isArray(decoded)) {
-    const answers = (await Promise.all(decoded.map((m) => handleMessage(m, ctx, info)))).filter(
-      (a): a is Response => a !== null,
-    );
+    const answers = (
+      await Promise.all(decoded.map((m) => handleMessage(m, ctx, info)))
+    ).filter((a): a is Response => a !== null);
     return answers.length > 0 ? JSON.stringify(answers) : null;
   }
   const answer = await handleMessage(decoded, ctx, info);
@@ -124,7 +170,10 @@ export async function handleLine(line: string, ctx: ToolContext, info: ServerInf
 }
 
 /** Serve on stdin and stdout until stdin closes. Messages are answered in the order they arrive. */
-export async function serveStdio(ctx: ToolContext, info: ServerInfo): Promise<void> {
+export async function serveStdio(
+  ctx: ToolContext,
+  info: ServerInfo,
+): Promise<void> {
   const decoder = new TextDecoder();
   let buffer = "";
   for await (const chunk of Bun.stdin.stream()) {

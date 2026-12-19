@@ -9,7 +9,9 @@ import type { Clock, RandomBytes } from "./ports";
 export function uuidv7(now: Clock, random: RandomBytes): string {
   const ms = now();
   if (!Number.isSafeInteger(ms) || ms < 0 || ms > 0xffff_ffff_ffff) {
-    throw new RangeError(`uuidv7: the clock gave ${ms}, which is not a 48-bit millisecond time`);
+    throw new RangeError(
+      `uuidv7: the clock gave ${ms}, which is not a 48-bit millisecond time`,
+    );
   }
   const bytes = new Uint8Array(16);
   bytes.set(random(new Uint8Array(10)), 6);
@@ -21,7 +23,9 @@ export function uuidv7(now: Clock, random: RandomBytes): string {
   }
   bytes[6] = 0x70 | ((bytes[6] ?? 0) & 0x0f); // version 7
   bytes[8] = 0x80 | ((bytes[8] ?? 0) & 0x3f); // variant 10
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+    "",
+  );
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 

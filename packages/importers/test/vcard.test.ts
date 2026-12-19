@@ -15,7 +15,11 @@ describe("an Apple Contacts export (vCard 3.0)", async () => {
   const { records, warnings } = parseVCards(await fixture("apple-3.0.vcf"));
 
   test("every card is read, with nothing to warn about", () => {
-    expect(records.map((r) => r.sourceRef)).toEqual(["card 1", "card 2", "card 3"]);
+    expect(records.map((r) => r.sourceRef)).toEqual([
+      "card 1",
+      "card 2",
+      "card 3",
+    ]);
     expect(warnings).toEqual([]);
   });
 
@@ -42,8 +46,14 @@ describe("an Apple Contacts export (vCard 3.0)", async () => {
   });
 
   test("each card becomes a new person when nobody is known yet", async () => {
-    const plans = await Promise.all(records.map((record) => planImport(nobodyKnown, record)));
-    expect(plans.map((plan) => plan.action)).toEqual(["create", "create", "create"]);
+    const plans = await Promise.all(
+      records.map((record) => planImport(nobodyKnown, record)),
+    );
+    expect(plans.map((plan) => plan.action)).toEqual([
+      "create",
+      "create",
+      "create",
+    ]);
     const first = plans[0];
     if (first?.action !== "create") throw new Error("expected a create");
     expect(first.keys.identifiers).toEqual([
@@ -76,17 +86,29 @@ describe("a vCard 4.0 file", async () => {
   });
 
   test("a card cut off at the end of the file is still read, with a warning", () => {
-    expect(records[1]).toMatchObject({ displayName: "Unfinished Card", emails: ["unfinished@example.com"] });
-    expect(warnings).toEqual(["card 2: the file ended before END:VCARD; read what was there"]);
+    expect(records[1]).toMatchObject({
+      displayName: "Unfinished Card",
+      emails: ["unfinished@example.com"],
+    });
+    expect(warnings).toEqual([
+      "card 2: the file ended before END:VCARD; read what was there",
+    ]);
   });
 });
 
 test("escaped separators stay inside their component", () => {
-  expect(splitEscaped("Rivera\\; Jr.;Sam;;;", ";")).toEqual(["Rivera; Jr.", "Sam", "", "", ""]);
+  expect(splitEscaped("Rivera\\; Jr.;Sam;;;", ";")).toEqual([
+    "Rivera; Jr.",
+    "Sam",
+    "",
+    "",
+    "",
+  ]);
   expect(splitEscaped("a\\,b\\nc\\\\d", ",")).toEqual(["a,b\nc\\d"]);
 });
 
 test("Windows line endings and a byte-order mark are handled", () => {
-  const text = "\uFEFFBEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada\r\n  Park\r\nEND:VCARD\r\n";
+  const text =
+    "\uFEFFBEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada\r\n  Park\r\nEND:VCARD\r\n";
   expect(parseVCards(text).records[0]?.displayName).toBe("Ada Park");
 });

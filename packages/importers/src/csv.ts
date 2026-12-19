@@ -62,9 +62,14 @@ export type CsvTable = {
  * Rows keyed by header, starting at the first row whose cells include `requiredHeader`. Anything
  * above it (LinkedIn puts a note there) is skipped. Blank rows are dropped. Null when no row has it.
  */
-export function readTable(text: string, requiredHeader: string): CsvTable | null {
+export function readTable(
+  text: string,
+  requiredHeader: string,
+): CsvTable | null {
   const rows = parseCsv(text);
-  const start = rows.findIndex((row) => row.some((cell) => cell.trim() === requiredHeader));
+  const start = rows.findIndex((row) =>
+    row.some((cell) => cell.trim() === requiredHeader),
+  );
   if (start === -1) return null;
   const headers = (rows[start] ?? []).map((cell) => cell.trim());
   const table: CsvTable = { headers, rows: [] };

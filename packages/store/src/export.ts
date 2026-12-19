@@ -80,8 +80,10 @@ function fold(line: string): string {
 export function toVCard(people: readonly PersonView[]): string {
   const cards = people.map((p) => {
     const lines = ["BEGIN:VCARD", "VERSION:4.0", `FN:${vEscape(p.name ?? "")}`];
-    for (const email of valuesOf(p, "email")) lines.push(`EMAIL:${vEscape(email)}`);
-    for (const phone of valuesOf(p, "phone")) lines.push(`TEL:${vEscape(phone)}`);
+    for (const email of valuesOf(p, "email"))
+      lines.push(`EMAIL:${vEscape(email)}`);
+    for (const phone of valuesOf(p, "phone"))
+      lines.push(`TEL:${vEscape(phone)}`);
     const linkedin = valuesOf(p, "linkedin")[0];
     if (linkedin) lines.push(`URL;TYPE=linkedin:${linkedin}`);
     const role = p.roles[0];
@@ -90,9 +92,15 @@ export function toVCard(people: readonly PersonView[]): string {
       if (role.title) lines.push(`TITLE:${vEscape(role.title)}`);
     }
     const birthday = factValues(p, "birthday")[0];
-    if (birthday) lines.push(`BDAY:${birthday.replaceAll("-", "").replace(/^(?=\d{4}$)/, "--")}`);
+    if (birthday)
+      lines.push(
+        `BDAY:${birthday.replaceAll("-", "").replace(/^(?=\d{4}$)/, "--")}`,
+      );
     const anniversary = factValues(p, "anniversary")[0];
-    if (anniversary) lines.push(`ANNIVERSARY:${anniversary.replaceAll("-", "").replace(/^(?=\d{4}$)/, "--")}`);
+    if (anniversary)
+      lines.push(
+        `ANNIVERSARY:${anniversary.replaceAll("-", "").replace(/^(?=\d{4}$)/, "--")}`,
+      );
     const notes = factValues(p, "note");
     if (notes.length > 0) lines.push(`NOTE:${vEscape(notes.join("\n\n"))}`);
     lines.push(`UID:urn:uuid:${p.id}`, "END:VCARD");
@@ -105,7 +113,10 @@ export function toJson(people: readonly PersonView[]): string {
   return `${JSON.stringify({ format: "ambit-export", version: 1, people }, null, 2)}\n`;
 }
 
-export function exportPeople(people: readonly PersonView[], format: ExportFormat): string {
+export function exportPeople(
+  people: readonly PersonView[],
+  format: ExportFormat,
+): string {
   if (format === "csv") return toCsv(people);
   if (format === "vcard") return toVCard(people);
   return toJson(people);

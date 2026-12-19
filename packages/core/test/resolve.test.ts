@@ -37,12 +37,18 @@ function indexOf(people: Known[]): PeopleIndex {
   return {
     withIdentifier: async (kind, value) =>
       norm
-        .filter((p) => (kind === "email" ? p.emails.includes(value) : p.linkedin === value))
+        .filter((p) =>
+          kind === "email" ? p.emails.includes(value) : p.linkedin === value,
+        )
         .map((p) => p.id),
     withNameAt: async (name, company) =>
-      norm.filter((p) => p.name === name && p.companies.includes(company)).map((p) => p.id),
+      norm
+        .filter((p) => p.name === name && p.companies.includes(company))
+        .map((p) => p.id),
     withNameAndPhone: async (name, phone) =>
-      norm.filter((p) => p.name === name && p.phones.includes(phone)).map((p) => p.id),
+      norm
+        .filter((p) => p.name === name && p.phones.includes(phone))
+        .map((p) => p.id),
   };
 }
 
@@ -65,7 +71,9 @@ describe("planImport", () => {
     );
     expect(plan.action).toBe("create");
     if (plan.action !== "create") return;
-    expect(plan.keys.identifiers).toEqual([{ kind: "email", value: "sam@example.org" }]);
+    expect(plan.keys.identifiers).toEqual([
+      { kind: "email", value: "sam@example.org" },
+    ]);
     expect(plan.lookalikes).toEqual([]);
   });
 
@@ -84,13 +92,25 @@ describe("planImport", () => {
 
   test("the same LinkedIn profile is the same person, however the address is written", async () => {
     const plan = await planImport(
-      indexOf([{ id: "p1", name: "Sam Rivera", linkedin: "https://www.linkedin.com/in/samrivera/" }]),
-      contact({ displayName: "Sam Rivera", linkedinUrl: "uk.linkedin.com/in/SamRivera?trk=x" }),
+      indexOf([
+        {
+          id: "p1",
+          name: "Sam Rivera",
+          linkedin: "https://www.linkedin.com/in/samrivera/",
+        },
+      ]),
+      contact({
+        displayName: "Sam Rivera",
+        linkedinUrl: "uk.linkedin.com/in/SamRivera?trk=x",
+      }),
     );
     expect(plan).toMatchObject({
       action: "update",
       personId: "p1",
-      matchedBy: { by: "linkedin", value: "https://www.linkedin.com/in/samrivera" },
+      matchedBy: {
+        by: "linkedin",
+        value: "https://www.linkedin.com/in/samrivera",
+      },
     });
   });
 
@@ -100,12 +120,20 @@ describe("planImport", () => {
         { id: "work", name: "Sam Rivera", emails: ["sam@example.org"] },
         { id: "home", name: "Sam R", emails: ["sam.rivera@gmail.com"] },
       ]),
-      contact({ displayName: "Sam Rivera", emails: ["sam@example.org", "sam.rivera@gmail.com"] }),
+      contact({
+        displayName: "Sam Rivera",
+        emails: ["sam@example.org", "sam.rivera@gmail.com"],
+      }),
     );
     expect(plan).toMatchObject({
       action: "update",
       personId: "work",
-      merges: [{ personId: "home", matchedBy: { by: "email", value: "sam.rivera@gmail.com" } }],
+      merges: [
+        {
+          personId: "home",
+          matchedBy: { by: "email", value: "sam.rivera@gmail.com" },
+        },
+      ],
     });
   });
 
@@ -126,31 +154,59 @@ describe("planImport", () => {
         linkedinUrl: "https://linkedin.com/in/samrivera",
       }),
     );
-    expect(plan).toMatchObject({ action: "update", personId: "full", merges: [{ personId: "thin" }] });
+    expect(plan).toMatchObject({
+      action: "update",
+      personId: "full",
+      merges: [{ personId: "thin" }],
+    });
   });
 
   test("the same name at the same company is the same person", async () => {
     const plan = await planImport(
-      indexOf([{ id: "p1", name: "Dr. José Núñez", companies: ["Acme, Inc."] }]),
-      contact({ displayName: "jose nunez", roles: [{ company: "ACME", title: "CTO" }] }),
+      indexOf([
+        { id: "p1", name: "Dr. José Núñez", companies: ["Acme, Inc."] },
+      ]),
+      contact({
+        displayName: "jose nunez",
+        roles: [{ company: "ACME", title: "CTO" }],
+      }),
     );
     expect(plan).toMatchObject({
       action: "update",
       personId: "p1",
-      matchedBy: { by: "name_and_company", name: "jose nunez", company: "acme" },
+      matchedBy: {
+        by: "name_and_company",
+        name: "jose nunez",
+        company: "acme",
+      },
     });
   });
 
   test("a work email's domain counts as the company, a personal one does not", async () => {
-    const known = indexOf([{ id: "p1", name: "Ada Park", emails: ["ada@acme.co.uk"] }]);
-    expect(await planImport(known, contact({ displayName: "Ada Park", roles: [{ company: "Acme Ltd", title: null }] }))).toMatchObject({
+    const known = indexOf([
+      { id: "p1", name: "Ada Park", emails: ["ada@acme.co.uk"] },
+    ]);
+    expect(
+      await planImport(
+        known,
+        contact({
+          displayName: "Ada Park",
+          roles: [{ company: "Acme Ltd", title: null }],
+        }),
+      ),
+    ).toMatchObject({
       action: "update",
       personId: "p1",
     });
-    const personal = indexOf([{ id: "p1", name: "Ada Park", emails: ["ada.park@gmail.com"] }]);
+    const personal = indexOf([
+      { id: "p1", name: "Ada Park", emails: ["ada.park@gmail.com"] },
+    ]);
     const plan = await planImport(
       personal,
-      contact({ displayName: "Ada Park", roles: [{ company: "Gmail", title: null }] }),
+      contact({
+        displayName: "Ada Park",
+        roles: [{ company: "Gmail", title: null }],
+      }),
     );
     expect(plan.action).toBe("create");
   });
@@ -161,13 +217,19 @@ describe("planImport", () => {
         { id: "a", name: "Chris Lee", companies: ["Acme"] },
         { id: "b", name: "Chris Lee", companies: ["Acme"] },
       ]),
-      contact({ displayName: "Chris Lee", roles: [{ company: "Acme", title: null }] }),
+      contact({
+        displayName: "Chris Lee",
+        roles: [{ company: "Acme", title: null }],
+      }),
     );
     expect(plan).toMatchObject({ action: "create", lookalikes: ["a", "b"] });
   });
 
   test("the same name alone is never enough", async () => {
-    const plan = await planImport(indexOf([{ id: "p1", name: "Chris Lee" }]), contact({ displayName: "Chris Lee" }));
+    const plan = await planImport(
+      indexOf([{ id: "p1", name: "Chris Lee" }]),
+      contact({ displayName: "Chris Lee" }),
+    );
     expect(plan).toMatchObject({ action: "create", lookalikes: [] });
   });
 
@@ -192,10 +254,20 @@ describe("planImport", () => {
   });
 
   test("importing the same record twice lands on the same person", async () => {
-    const record = contact({ displayName: "Sam Rivera", emails: ["sam@example.org"] });
+    const record = contact({
+      displayName: "Sam Rivera",
+      emails: ["sam@example.org"],
+    });
     const first = await planImport(indexOf([]), record);
     expect(first.action).toBe("create");
-    const again = await planImport(indexOf([{ id: "p1", name: "Sam Rivera", emails: ["sam@example.org"] }]), record);
-    expect(again).toMatchObject({ action: "update", personId: "p1", merges: [] });
+    const again = await planImport(
+      indexOf([{ id: "p1", name: "Sam Rivera", emails: ["sam@example.org"] }]),
+      record,
+    );
+    expect(again).toMatchObject({
+      action: "update",
+      personId: "p1",
+      merges: [],
+    });
   });
 });

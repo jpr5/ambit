@@ -13,7 +13,10 @@ export type Dialect = "sqlite" | "postgres";
 
 export interface SqlDriver {
   readonly dialect: Dialect;
-  all<T = Record<string, unknown>>(sql: string, params?: readonly unknown[]): Promise<T[]>;
+  all<T = Record<string, unknown>>(
+    sql: string,
+    params?: readonly unknown[],
+  ): Promise<T[]>;
   run(sql: string, params?: readonly unknown[]): Promise<void>;
   /** Several statements separated by semicolons, with no parameters: migrations. */
   exec(sql: string): Promise<void>;
@@ -79,10 +82,16 @@ export function toPostgresPlaceholders(sql: string): string {
 }
 
 /** Postgres returns BIGINT columns as strings; turn the ones named in `bigintColumns` back into numbers. */
-function bigintsToNumbers<T>(row: Record<string, unknown>, bigintColumns: ReadonlySet<string>): T {
+function bigintsToNumbers<T>(
+  row: Record<string, unknown>,
+  bigintColumns: ReadonlySet<string>,
+): T {
   for (const key of Object.keys(row)) {
     const value = row[key];
-    if (bigintColumns.has(key) && (typeof value === "string" || typeof value === "bigint")) {
+    if (
+      bigintColumns.has(key) &&
+      (typeof value === "string" || typeof value === "bigint")
+    ) {
       row[key] = Number(value);
     }
   }
@@ -116,11 +125,12 @@ class PostgresDriver implements SqlDriver {
   ) {}
 
   async all<T>(query: string, params: readonly unknown[] = []): Promise<T[]> {
-    const rows = (await this.sql.unsafe(toPostgresPlaceholders(query), [...params])) as Record<
-      string,
-      unknown
-    >[];
-    return [...rows].map((row) => bigintsToNumbers<T>({ ...row }, BIGINT_COLUMNS));
+    const rows = (await this.sql.unsafe(toPostgresPlaceholders(query), [
+      ...params,
+    ])) as Record<string, unknown>[];
+    return [...rows].map((row) =>
+      bigintsToNumbers<T>({ ...row }, BIGINT_COLUMNS),
+    );
   }
 
   async run(query: string, params: readonly unknown[] = []): Promise<void> {
@@ -133,7 +143,9 @@ class PostgresDriver implements SqlDriver {
 
   async transaction<T>(fn: (tx: SqlDriver) => Promise<T>): Promise<T> {
     if (!this.owner) throw new Error("Transactions do not nest");
-    return (await this.sql.begin(async (tx) => fn(new PostgresDriver(tx as BunSql, false)))) as T;
+    return (await this.sql.begin(async (tx) =>
+      fn(new PostgresDriver(tx as BunSql, false)),
+    )) as T;
   }
 
   async close(): Promise<void> {

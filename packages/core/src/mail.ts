@@ -14,22 +14,29 @@ export type Address = { email: string; name: string | null };
 export function decodeEncodedWords(text: string): string {
   return text
     .replace(/(=\?[^?]+\?[BbQq]\?[^?]*\?=)\s+(?==\?)/g, "$1") // spaces between encoded words vanish
-    .replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (whole, charset: string, encoding: string, data: string) => {
-      try {
-        let bytes: Uint8Array;
-        if (encoding.toUpperCase() === "B") {
-          bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-        } else {
-          const raw = data.replace(/_/g, " ").replace(/=([0-9A-Fa-f]{2})/g, (_m, hex: string) =>
-            String.fromCharCode(Number.parseInt(hex, 16)),
-          );
-          bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    .replace(
+      /=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g,
+      (whole, charset: string, encoding: string, data: string) => {
+        try {
+          let bytes: Uint8Array;
+          if (encoding.toUpperCase() === "B") {
+            bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+          } else {
+            const raw = data
+              .replace(/_/g, " ")
+              .replace(/=([0-9A-Fa-f]{2})/g, (_m, hex: string) =>
+                String.fromCharCode(Number.parseInt(hex, 16)),
+              );
+            bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+          }
+          return new TextDecoder(
+            charset.toLowerCase().replace(/\*.*$/, ""),
+          ).decode(bytes);
+        } catch {
+          return whole;
         }
-        return new TextDecoder(charset.toLowerCase().replace(/\*.*$/, "")).decode(bytes);
-      } catch {
-        return whole;
-      }
-    });
+      },
+    );
 }
 
 /** Split on commas outside quotes, angle brackets and comments. */
@@ -75,25 +82,37 @@ export function parseAddressList(header: string): Address[] {
   const found: Address[] = [];
   for (const part of splitAddressList(flattened)) {
     const angled = /^(.*)<([^<>]+)>\s*(?:\(.*\))?$/.exec(part);
-    const rawEmail = angled ? (angled[2] ?? "") : part.replace(/\(.*\)/g, "").trim();
+    const rawEmail = angled
+      ? (angled[2] ?? "")
+      : part.replace(/\(.*\)/g, "").trim();
     const email = normalizeEmail(rawEmail);
     if (!email) continue;
-    let name = angled ? (angled[1] ?? "").trim() : (/\(([^)]*)\)/.exec(part)?.[1] ?? "").trim();
-    if (name.startsWith('"') && name.endsWith('"')) name = name.slice(1, -1).replace(/\\(.)/g, "$1");
+    let name = angled
+      ? (angled[1] ?? "").trim()
+      : (/\(([^)]*)\)/.exec(part)?.[1] ?? "").trim();
+    if (name.startsWith('"') && name.endsWith('"'))
+      name = name.slice(1, -1).replace(/\\(.)/g, "$1");
     name = name.trim();
-    if (name === "" || normalizeEmail(name) !== null) found.push({ email, name: null });
+    if (name === "" || normalizeEmail(name) !== null)
+      found.push({ email, name: null });
     else found.push({ email, name });
   }
   return found;
 }
 
 /** Local parts that mean a machine, not a person. */
-const AUTOMATED = /^(no-?reply|do-?not-?reply|notifications?|mailer-daemon|postmaster|bounces?|newsletters?|automated|alerts?|calendar-notification)([+.-].*)?$/;
+const AUTOMATED =
+  /^(no-?reply|do-?not-?reply|notifications?|mailer-daemon|postmaster|bounces?|newsletters?|automated|alerts?|calendar-notification)([+.-].*)?$/;
 
 /** Whether an address belongs to a machine rather than a person. */
 export function isAutomatedAddress(email: string): boolean {
   const local = email.slice(0, email.indexOf("@"));
-  return AUTOMATED.test(local) || /(^|[.-])(noreply|no-reply)([.-]|$)/.test(email.slice(email.indexOf("@") + 1));
+  return (
+    AUTOMATED.test(local) ||
+    /(^|[.-])(noreply|no-reply)([.-]|$)/.test(
+      email.slice(email.indexOf("@") + 1),
+    )
+  );
 }
 
 export type MailRules = {
@@ -157,9 +176,11 @@ export function interactionFromMail(
 ): FoundInteraction | Skipped {
   const skipLabel = message.labels?.find((label) => SKIP_LABELS.has(label));
   if (skipLabel) return { skipped: `label ${skipLabel}` };
-  if (header(message, "List-Id") || header(message, "List-Unsubscribe")) return { skipped: "mailing list" };
+  if (header(message, "List-Id") || header(message, "List-Unsubscribe"))
+    return { skipped: "mailing list" };
   const precedence = header(message, "Precedence")?.toLowerCase();
-  if (precedence && ["bulk", "list", "junk"].includes(precedence)) return { skipped: `precedence ${precedence}` };
+  if (precedence && ["bulk", "list", "junk"].includes(precedence))
+    return { skipped: `precedence ${precedence}` };
   const autoSubmitted = header(message, "Auto-Submitted")?.toLowerCase();
   if (autoSubmitted && autoSubmitted !== "no") return { skipped: "automatic" };
 
@@ -169,12 +190,14 @@ export function interactionFromMail(
     ...parseAddressList(header(message, "To") ?? ""),
     ...parseAddressList(header(message, "Cc") ?? ""),
   ];
-  const sentByMe = myAddresses.has(from.email) || (message.labels?.includes("SENT") ?? false);
+  const sentByMe =
+    myAddresses.has(from.email) || (message.labels?.includes("SENT") ?? false);
   const others = (sentByMe ? recipients : [from]).filter(
     (a) => !myAddresses.has(a.email) && !isAutomatedAddress(a.email),
   );
   const counterparts = [...new Map(others.map((a) => [a.email, a])).values()];
-  if (counterparts.length === 0) return { skipped: sentByMe ? "only to yourself" : "automated sender" };
+  if (counterparts.length === 0)
+    return { skipped: sentByMe ? "only to yourself" : "automated sender" };
   if (sentByMe && counterparts.length > rules.maxRecipients) {
     return { skipped: `${counterparts.length} recipients` };
   }
@@ -221,15 +244,21 @@ export function interactionFromEvent(
 ): FoundInteraction | Skipped {
   if (event.status === "cancelled") return { skipped: "cancelled" };
   if (event.start === null) return { skipped: "all-day" };
-  const isMe = (a: CalendarAttendee) => a.self === true || myAddresses.has(normalizeEmail(a.email) ?? "");
+  const isMe = (a: CalendarAttendee) =>
+    a.self === true || myAddresses.has(normalizeEmail(a.email) ?? "");
   const me = event.attendees.find(isMe);
   if (me?.response === "declined") return { skipped: "you declined" };
-  const people = event.attendees.filter((a) => !isMe(a) && !a.resource && a.response !== "declined");
+  const people = event.attendees.filter(
+    (a) => !isMe(a) && !a.resource && a.response !== "declined",
+  );
   if (people.length === 0) return { skipped: "nobody else" };
-  if (people.length > rules.maxAttendees) return { skipped: `${people.length} attendees` };
+  if (people.length > rules.maxAttendees)
+    return { skipped: `${people.length} attendees` };
   const counterparts = people.flatMap((a) => {
     const email = normalizeEmail(a.email);
-    return email && !isAutomatedAddress(email) ? [{ email, name: a.name?.trim() || null }] : [];
+    return email && !isAutomatedAddress(email)
+      ? [{ email, name: a.name?.trim() || null }]
+      : [];
   });
   if (counterparts.length === 0) return { skipped: "nobody else" };
   return {

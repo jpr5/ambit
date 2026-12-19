@@ -65,7 +65,9 @@ export function normalizeLinkedInUrl(raw: string): string | null {
   if (text === "") return null;
   let url: URL;
   try {
-    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+    url = new URL(
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`,
+    );
   } catch {
     return null;
   }
@@ -149,6 +151,7 @@ export function companyKey(name: string): string {
   const words = foldText(name)
     .split(" ")
     .filter((word) => word !== "");
-  while (words.length > 1 && COMPANY_SUFFIXES.has(words.at(-1) ?? "")) words.pop();
+  while (words.length > 1 && COMPANY_SUFFIXES.has(words.at(-1) ?? ""))
+    words.pop();
   return words.join(" ");
 }

@@ -22,7 +22,9 @@ export function keychainSecrets(service: string = SERVICE): Secrets {
 }
 
 /** Kept in memory only: for tests, and for a run that must leave nothing behind. */
-export function memorySecrets(initial: Record<string, string> = {}): Secrets & { all(): Record<string, string> } {
+export function memorySecrets(
+  initial: Record<string, string> = {},
+): Secrets & { all(): Record<string, string> } {
   const values = new Map(Object.entries(initial));
   return {
     get: async (name) => values.get(name) ?? null,
@@ -39,5 +41,8 @@ export function memorySecrets(initial: Record<string, string> = {}): Secrets & {
 /** The keychain names for one connected account. */
 export function secretNames(account: string) {
   const key = account.trim().toLowerCase();
-  return { refreshToken: `google:${key}:refresh-token`, clientSecret: `google:${key}:client-secret` };
+  return {
+    refreshToken: `google:${key}:refresh-token`,
+    clientSecret: `google:${key}:client-secret`,
+  };
 }

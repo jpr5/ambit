@@ -35,7 +35,9 @@ export function backupDatabase(
     .filter((name) => NAME.test(name))
     .sort()
     .reverse();
-  const removed = backups.slice(options.keep ?? 7).map((name) => join(directory, name));
+  const removed = backups
+    .slice(options.keep ?? 7)
+    .map((name) => join(directory, name));
   for (const old of removed) rmSync(old);
   return { path, removed };
 }
@@ -55,7 +57,10 @@ export function listBackups(databasePath: string): string[] {
  * Put a backup in place of the database. The current database is first saved beside it as
  * `<name>.before-restore`, so a restore can be undone too.
  */
-export function restoreDatabase(databasePath: string, backupPath: string): { saved: string | null } {
+export function restoreDatabase(
+  databasePath: string,
+  backupPath: string,
+): { saved: string | null } {
   if (!existsSync(backupPath)) throw new Error(`No backup at ${backupPath}`);
   let saved: string | null = null;
   if (existsSync(databasePath)) {

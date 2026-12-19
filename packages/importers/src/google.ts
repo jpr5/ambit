@@ -7,7 +7,11 @@
  * (E-mail 1 - Value, E-mail 2 - Value, ...), and a single cell can hold several values joined by
  * " ::: ".
  */
-import { type ContactRecord, emptyContact, normalizeLinkedInUrl } from "@ambit/core";
+import {
+  type ContactRecord,
+  emptyContact,
+  normalizeLinkedInUrl,
+} from "@ambit/core";
 import { first, joinName, place, valuesOf } from "./columns";
 import type { CsvTable } from "./csv";
 
@@ -28,8 +32,9 @@ export function fromGoogle(table: CsvTable): ContactRecord[] {
     record.emails = valuesOf(values, /^E-mail \d+ - Value$/, MANY);
     record.phones = valuesOf(values, /^Phone \d+ - Value$/, MANY);
     record.linkedinUrl =
-      valuesOf(values, /^Website \d+ - Value$/, MANY).find((url) => normalizeLinkedInUrl(url)) ??
-      null;
+      valuesOf(values, /^Website \d+ - Value$/, MANY).find((url) =>
+        normalizeLinkedInUrl(url),
+      ) ?? null;
 
     const company = first(values, "Organization Name", "Organization 1 - Name");
     if (company) {
@@ -45,13 +50,22 @@ export function fromGoogle(table: CsvTable): ContactRecord[] {
     for (const [header, value] of values) {
       const relation = /^Relation (\d+) - Value$/.exec(header);
       if (relation) {
-        const label = values.get(`Relation ${relation[1]} - Label`)?.toLowerCase() ?? "related";
+        const label =
+          values.get(`Relation ${relation[1]} - Label`)?.toLowerCase() ??
+          "related";
         for (const name of value.split(MANY)) {
-          if (name.trim()) record.facts.push({ kind: "family", value: `${label}: ${name.trim()}` });
+          if (name.trim())
+            record.facts.push({
+              kind: "family",
+              value: `${label}: ${name.trim()}`,
+            });
         }
       }
       const event = /^Event (\d+) - Value$/.exec(header);
-      if (event && /anniversary/i.test(values.get(`Event ${event[1]} - Label`) ?? "")) {
+      if (
+        event &&
+        /anniversary/i.test(values.get(`Event ${event[1]} - Label`) ?? "")
+      ) {
         record.facts.push({ kind: "anniversary", value });
       }
     }

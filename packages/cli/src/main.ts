@@ -93,7 +93,10 @@ function print(text: string) {
 }
 
 function summaryLine(p: PersonSummary): string {
-  return [p.name ?? "(no name)", p.headline, p.email].filter(Boolean).join(" · ") + `  ${p.id}`;
+  return (
+    [p.name ?? "(no name)", p.headline, p.email].filter(Boolean).join(" · ") +
+    `  ${p.id}`
+  );
 }
 
 async function openStore(path: string) {
@@ -128,10 +131,15 @@ async function oauthClient(file: string | undefined): Promise<OAuthClient> {
   if (file) {
     const handle = Bun.file(file);
     if (!(await handle.exists())) throw new UsageError(`No file at ${file}`);
-    const json = JSON.parse(await handle.text()) as Record<string, { client_id?: string; client_secret?: string }>;
+    const json = JSON.parse(await handle.text()) as Record<
+      string,
+      { client_id?: string; client_secret?: string }
+    >;
     const client = json.installed ?? json.web;
     if (!client?.client_id || !client.client_secret) {
-      throw new UsageError(`${file} is not an OAuth client file: download the JSON for a "Desktop app" client.`);
+      throw new UsageError(
+        `${file} is not an OAuth client file: download the JSON for a "Desktop app" client.`,
+      );
     }
     return { clientId: client.client_id, clientSecret: client.client_secret };
   }
@@ -139,7 +147,7 @@ async function oauthClient(file: string | undefined): Promise<OAuthClient> {
   const clientSecret = process.env.AMBIT_GOOGLE_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
     throw new UsageError(
-      "Ambit signs in with your own Google OAuth client. Create a \"Desktop app\" client in Google Cloud " +
+      'Ambit signs in with your own Google OAuth client. Create a "Desktop app" client in Google Cloud ' +
         "(see docs/sync.md), then run: ambit connect google --client-file <downloaded.json>",
     );
   }
@@ -147,10 +155,16 @@ async function oauthClient(file: string | undefined): Promise<OAuthClient> {
 }
 
 function openBrowser(url: string) {
-  process.stderr.write(`Opening Google sign-in in your browser. If it does not open, visit:\n${url}\n`);
+  process.stderr.write(
+    `Opening Google sign-in in your browser. If it does not open, visit:\n${url}\n`,
+  );
   if (process.env.AMBIT_BROWSER === "none") return;
   const command =
-    process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler", url] : ["xdg-open", url];
+    process.platform === "darwin"
+      ? ["open", url]
+      : process.platform === "win32"
+        ? ["rundll32", "url.dll,FileProtocolHandler", url]
+        : ["xdg-open", url];
   try {
     Bun.spawn(command, { stdout: "ignore", stderr: "ignore" });
   } catch {
@@ -170,8 +184,15 @@ function syncLine(account: string, report: SyncReport): string {
   return `${account}: ${parts.join(", ")}.${report.complete ? "" : " More to read: run ambit sync again."}`;
 }
 
-async function syncAll(store: AmbitStore, scope: Scope, secrets: Secrets, quiet = false): Promise<number> {
-  const accounts = (await store.connections(scope)).filter((c) => c.provider === "google" && c.status !== "disconnected");
+async function syncAll(
+  store: AmbitStore,
+  scope: Scope,
+  secrets: Secrets,
+  quiet = false,
+): Promise<number> {
+  const accounts = (await store.connections(scope)).filter(
+    (c) => c.provider === "google" && c.status !== "disconnected",
+  );
   let failed = 0;
   for (const connection of accounts) {
     try {
@@ -180,25 +201,39 @@ async function syncAll(store: AmbitStore, scope: Scope, secrets: Secrets, quiet 
         scope,
         secrets,
         connection,
-        quiet ? {} : { onProgress: (line) => void process.stderr.write(`  ${line}\n`) },
+        quiet
+          ? {}
+          : { onProgress: (line) => void process.stderr.write(`  ${line}\n`) },
       );
       if (!quiet) print(syncLine(connection.account, report));
     } catch (e) {
       failed++;
-      process.stderr.write(`ambit: ${connection.account}: ${e instanceof Error ? e.message : String(e)}\n`);
+      process.stderr.write(
+        `ambit: ${connection.account}: ${e instanceof Error ? e.message : String(e)}\n`,
+      );
     }
   }
   return failed;
 }
 
 function connectionLine(c: Connection): string {
-  const when = c.lastSyncedAt ? `last synced ${new Date(c.lastSyncedAt).toISOString().slice(0, 16).replace("T", " ")}` : "not synced yet";
+  const when = c.lastSyncedAt
+    ? `last synced ${new Date(c.lastSyncedAt).toISOString().slice(0, 16).replace("T", " ")}`
+    : "not synced yet";
   return `${c.account} (${c.provider}): ${c.status}, ${when}${c.lastError ? `. ${c.lastError}` : ""}`;
 }
 
-const CLOSENESS: Record<string, Closeness | null> = { close: "close", distant: "distant", never: "do_not_suggest", clear: null };
+const CLOSENESS: Record<string, Closeness | null> = {
+  close: "close",
+  distant: "distant",
+  never: "do_not_suggest",
+  clear: null,
+};
 
-export async function run(argv: string[], options: { secrets?: Secrets } = {}): Promise<number> {
+export async function run(
+  argv: string[],
+  options: { secrets?: Secrets } = {},
+): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -231,7 +266,9 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
   }
   if (command === "backup") {
     const { path, removed } = backupDatabase(dbPath);
-    print(`Saved ${path}${removed.length > 0 ? `; removed ${removed.length} older` : ""}.`);
+    print(
+      `Saved ${path}${removed.length > 0 ? `; removed ${removed.length} older` : ""}.`,
+    );
     return 0;
   }
   if (command === "restore") {
@@ -243,7 +280,9 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
       );
     }
     const { saved } = restoreDatabase(dbPath, backup);
-    print(`Restored ${backup}.${saved ? ` The database before it is at ${saved}.` : ""}`);
+    print(
+      `Restored ${backup}.${saved ? ` The database before it is at ${saved}.` : ""}`,
+    );
     return 0;
   }
 
@@ -251,21 +290,39 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
   try {
     switch (command) {
       case "import": {
-        if (args.length === 0) throw new UsageError("Name at least one file to import.");
+        if (args.length === 0)
+          throw new UsageError("Name at least one file to import.");
         for (const file of args) {
           const handle = Bun.file(file);
-          if (!(await handle.exists())) throw new UsageError(`No file at ${file}`);
-          const report = await store.importFile(scope, { label: basename(file), text: await handle.text() });
+          if (!(await handle.exists()))
+            throw new UsageError(`No file at ${file}`);
+          const report = await store.importFile(scope, {
+            label: basename(file),
+            text: await handle.text(),
+          });
           if (report.status === "already_imported") {
-            print(`${file}: already imported on ${new Date(report.importedAt).toISOString().slice(0, 10)} as ${report.label}; nothing changed.`);
+            print(
+              `${file}: already imported on ${new Date(report.importedAt).toISOString().slice(0, 10)} as ${report.label}; nothing changed.`,
+            );
             continue;
           }
-          const parts = [`${report.created} new`, `${report.updated} matched people you already had`];
-          if (report.merged > 0) parts.push(`${report.merged} merged (see: ambit merges)`);
-          if (report.skipped > 0) parts.push(`${report.skipped} skipped, with nothing to identify them by`);
-          print(`${file} (${report.format}, ${report.records} records): ${parts.join(", ")}.`);
+          const parts = [
+            `${report.created} new`,
+            `${report.updated} matched people you already had`,
+          ];
+          if (report.merged > 0)
+            parts.push(`${report.merged} merged (see: ambit merges)`);
+          if (report.skipped > 0)
+            parts.push(
+              `${report.skipped} skipped, with nothing to identify them by`,
+            );
+          print(
+            `${file} (${report.format}, ${report.records} records): ${parts.join(", ")}.`,
+          );
           for (const look of report.lookalikes) {
-            print(`  ${look.sourceRef} looked like ${look.lookalikeIds.length} people equally; kept apart. Merge by hand if they are one: ambit merge <keep> <other>`);
+            print(
+              `  ${look.sourceRef} looked like ${look.lookalikeIds.length} people equally; kept apart. Merge by hand if they are one: ambit merge <keep> <other>`,
+            );
           }
           for (const warning of report.warnings) print(`  Note: ${warning}`);
         }
@@ -274,31 +331,49 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
       case "people":
       case "at": {
         const query = args.join(" ");
-        if (command === "at" && query === "") throw new UsageError("Name a company.");
+        if (command === "at" && query === "")
+          throw new UsageError("Name a company.");
         const people =
-          command === "at" ? await store.peopleAt(scope, query, 500) : await store.searchPeople(scope, query, 500);
+          command === "at"
+            ? await store.peopleAt(scope, query, 500)
+            : await store.searchPeople(scope, query, 500);
         if (values.json) print(JSON.stringify(people, null, 2));
-        else if (people.length === 0) print(query ? `Nobody matches "${query}".` : "Nobody yet. Start with: ambit import <file>");
+        else if (people.length === 0)
+          print(
+            query
+              ? `Nobody matches "${query}".`
+              : "Nobody yet. Start with: ambit import <file>",
+          );
         else for (const p of people) print(summaryLine(p));
         return 0;
       }
       case "person": {
         const person = await onePerson(store, scope, args.join(" "));
         if (!person) return 1;
-        print(values.json ? JSON.stringify(person, null, 2) : personText(person));
+        print(
+          values.json ? JSON.stringify(person, null, 2) : personText(person),
+        );
         return 0;
       }
       case "top": {
         const people = await store.strongest(scope, 25);
         if (values.json) print(JSON.stringify(people, null, 2));
-        else if (people.length === 0) print("No scores yet. Connect mail and calendar: ambit connect google");
-        else for (const p of people) print(`${String(p.score).padStart(3)}  ${summaryLine(p)}\n     ${p.explanation}`);
+        else if (people.length === 0)
+          print(
+            "No scores yet. Connect mail and calendar: ambit connect google",
+          );
+        else
+          for (const p of people)
+            print(
+              `${String(p.score).padStart(3)}  ${summaryLine(p)}\n     ${p.explanation}`,
+            );
         return 0;
       }
       case "reconnect": {
         const people = await store.reconnectSuggestions(scope, 15);
         if (values.json) print(JSON.stringify(people, null, 2));
-        else if (people.length === 0) print("Nobody you regularly talk to has gone quiet.");
+        else if (people.length === 0)
+          print("Nobody you regularly talk to has gone quiet.");
         else for (const p of people) print(`${summaryLine(p)}\n  ${p.why}`);
         return 0;
       }
@@ -308,9 +383,13 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
         else if (items.length === 0) print("Nothing to review.");
         else {
           for (const i of items) {
-            print(`${i.factId}  ${i.personName ?? "(no name)"}: ${i.kind.replace("_", " ")} "${i.value}"${i.quote ? `  (from "${i.quote}")` : ""}`);
+            print(
+              `${i.factId}  ${i.personName ?? "(no name)"}: ${i.kind.replace("_", " ")} "${i.value}"${i.quote ? `  (from "${i.quote}")` : ""}`,
+            );
           }
-          print("Keep one with: ambit confirm-fact <id>. Remove one with: ambit remove-fact <id>");
+          print(
+            "Keep one with: ambit confirm-fact <id>. Remove one with: ambit remove-fact <id>",
+          );
         }
         return 0;
       }
@@ -318,14 +397,20 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
       case "remove-fact":
       case "restore-fact": {
         const [factId] = args;
-        if (!factId) throw new UsageError("Give the fact id (see: ambit facts, or ambit person <name> --json).");
+        if (!factId)
+          throw new UsageError(
+            "Give the fact id (see: ambit facts, or ambit person <name> --json).",
+          );
         const done =
           command === "confirm-fact"
             ? await store.confirmFact(scope, factId)
             : command === "remove-fact"
               ? await store.removeFact(scope, factId)
               : await store.restoreFact(scope, factId);
-        if (!done) throw new UsageError(`No fact ${factId} to ${command.replace("-fact", "")}.`);
+        if (!done)
+          throw new UsageError(
+            `No fact ${factId} to ${command.replace("-fact", "")}.`,
+          );
         print(
           command === "confirm-fact"
             ? "Confirmed."
@@ -339,14 +424,23 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
       case "untag": {
         const [who, ...tagWords] = args;
         const tag = tagWords.join(" ");
-        if (!who || !tag) throw new UsageError(`Usage: ambit ${command} <person> <tag>`);
+        if (!who || !tag)
+          throw new UsageError(`Usage: ambit ${command} <person> <tag>`);
         const person = await onePerson(store, scope, who);
         if (!person) return 1;
         if (command === "tag") {
           const result = await store.tag(scope, person.id, tag);
-          print(result.added ? `Tagged ${person.name ?? person.id} "${result.tag}".` : `Already tagged "${result.tag}".`);
+          print(
+            result.added
+              ? `Tagged ${person.name ?? person.id} "${result.tag}".`
+              : `Already tagged "${result.tag}".`,
+          );
         } else {
-          print((await store.untag(scope, person.id, tag)) ? `Took "${tag}" off.` : `Not tagged "${tag}".`);
+          print(
+            (await store.untag(scope, person.id, tag))
+              ? `Took "${tag}" off.`
+              : `Not tagged "${tag}".`,
+          );
         }
         return 0;
       }
@@ -360,60 +454,117 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
         } else {
           const tags = await store.tags(scope);
           if (values.json) print(JSON.stringify(tags, null, 2));
-          else if (tags.length === 0) print("No tags yet. Add one with: ambit tag <person> <tag>");
+          else if (tags.length === 0)
+            print("No tags yet. Add one with: ambit tag <person> <tag>");
           else for (const t of tags) print(`${t.name} (${t.people})`);
         }
         return 0;
       }
       case "closeness": {
         const [who, level] = args;
-        if (!who || !level || !(level in CLOSENESS)) throw new UsageError("Usage: ambit closeness <person> <close|distant|never|clear>");
+        if (!who || !level || !(level in CLOSENESS))
+          throw new UsageError(
+            "Usage: ambit closeness <person> <close|distant|never|clear>",
+          );
         const person = await onePerson(store, scope, who);
         if (!person) return 1;
         await store.setCloseness(scope, person.id, CLOSENESS[level] ?? null);
-        print(level === "clear" ? "Cleared." : `Marked ${person.name ?? person.id} ${level === "never" ? "never to suggest" : level}.`);
+        print(
+          level === "clear"
+            ? "Cleared."
+            : `Marked ${person.name ?? person.id} ${level === "never" ? "never to suggest" : level}.`,
+        );
         return 0;
       }
       case "pin": {
         const [who, value] = args;
         const score = value === "clear" ? null : Number(value);
-        if (!who || value === undefined || (score !== null && !(Number.isInteger(score) && score >= 0 && score <= 100))) {
+        if (
+          !who ||
+          value === undefined ||
+          (score !== null &&
+            !(Number.isInteger(score) && score >= 0 && score <= 100))
+        ) {
           throw new UsageError("Usage: ambit pin <person> <0-100|clear>");
         }
         const person = await onePerson(store, scope, who);
         if (!person) return 1;
         await store.pinScore(scope, person.id, score);
-        print(score === null ? "Unpinned; the score comes from mail and meetings again." : `Pinned at ${score}.`);
+        print(
+          score === null
+            ? "Unpinned; the score comes from mail and meetings again."
+            : `Pinned at ${score}.`,
+        );
         return 0;
       }
       case "connect": {
         const [provider] = args;
-        if (provider !== "google") throw new UsageError("Usage: ambit connect google [--client-file FILE]");
+        if (provider !== "google")
+          throw new UsageError(
+            "Usage: ambit connect google [--client-file FILE]",
+          );
         const client = await oauthClient(values["client-file"]);
-        const connection = await connectGoogle(store, scope, options.secrets ?? keychainSecrets(), client, { open: openBrowser });
-        print(`Connected ${connection.account}. Reading mail headers and your calendar now; this can take a while the first time.`);
-        return (await syncAll(store, scope, options.secrets ?? keychainSecrets())) > 0 ? 1 : 0;
+        const connection = await connectGoogle(
+          store,
+          scope,
+          options.secrets ?? keychainSecrets(),
+          client,
+          { open: openBrowser },
+        );
+        print(
+          `Connected ${connection.account}. Reading mail headers and your calendar now; this can take a while the first time.`,
+        );
+        return (await syncAll(
+          store,
+          scope,
+          options.secrets ?? keychainSecrets(),
+        )) > 0
+          ? 1
+          : 0;
       }
       case "sync": {
         const connections = await store.connections(scope);
-        if (connections.length === 0) throw new UsageError("Nothing connected. Start with: ambit connect google");
-        return (await syncAll(store, scope, options.secrets ?? keychainSecrets())) > 0 ? 1 : 0;
+        if (connections.length === 0)
+          throw new UsageError(
+            "Nothing connected. Start with: ambit connect google",
+          );
+        return (await syncAll(
+          store,
+          scope,
+          options.secrets ?? keychainSecrets(),
+        )) > 0
+          ? 1
+          : 0;
       }
       case "connections": {
         const connections = await store.connections(scope);
         if (values.json) print(JSON.stringify(connections, null, 2));
-        else if (connections.length === 0) print("Nothing connected. Start with: ambit connect google");
+        else if (connections.length === 0)
+          print("Nothing connected. Start with: ambit connect google");
         else for (const c of connections) print(connectionLine(c));
         return 0;
       }
       case "disconnect": {
         const [account] = args;
-        const connection = (await store.connections(scope)).find((c) => c.account === account?.trim().toLowerCase());
-        if (!connection) throw new UsageError(`No connected account ${account ?? ""} (see: ambit connections).`);
-        const { forgotten } = await disconnectGoogle(store, scope, options.secrets ?? keychainSecrets(), connection, {
-          forget: values.forget,
-        });
-        print(`Disconnected ${connection.account} and signed out.${values.forget ? ` Removed ${forgotten} interactions it brought in.` : ""}`);
+        const connection = (await store.connections(scope)).find(
+          (c) => c.account === account?.trim().toLowerCase(),
+        );
+        if (!connection)
+          throw new UsageError(
+            `No connected account ${account ?? ""} (see: ambit connections).`,
+          );
+        const { forgotten } = await disconnectGoogle(
+          store,
+          scope,
+          options.secrets ?? keychainSecrets(),
+          connection,
+          {
+            forget: values.forget,
+          },
+        );
+        print(
+          `Disconnected ${connection.account} and signed out.${values.forget ? ` Removed ${forgotten} interactions it brought in.` : ""}`,
+        );
         return 0;
       }
       case "merges": {
@@ -422,7 +573,9 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
         else if (merges.length === 0) print("No merges.");
         else {
           for (const m of merges) {
-            print(`${m.id}  ${m.merged ?? "(no name)"} into ${m.kept.name ?? "(no name)"}: ${describeReason(m.reason)}`);
+            print(
+              `${m.id}  ${m.merged ?? "(no name)"} into ${m.kept.name ?? "(no name)"}: ${describeReason(m.reason)}`,
+            );
           }
           print("Undo one with: ambit split <merge-id>");
         }
@@ -430,21 +583,26 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
       }
       case "merge": {
         const [keep, other] = args;
-        if (!keep || !other) throw new UsageError("Give the id to keep and the id to merge into it.");
+        if (!keep || !other)
+          throw new UsageError(
+            "Give the id to keep and the id to merge into it.",
+          );
         const mergeId = await store.merge(scope, keep, other);
         print(`Merged. Undo with: ambit split ${mergeId}`);
         return 0;
       }
       case "split": {
         const [mergeId] = args;
-        if (!mergeId) throw new UsageError("Give the merge id (see: ambit merges).");
+        if (!mergeId)
+          throw new UsageError("Give the merge id (see: ambit merges).");
         await store.split(scope, mergeId);
         print("Split. Both people are back as they were.");
         return 0;
       }
       case "export": {
         const format = (values.format ?? "json") as ExportFormat;
-        if (!["json", "csv", "vcard"].includes(format)) throw new UsageError("--format is json, csv or vcard.");
+        if (!["json", "csv", "vcard"].includes(format))
+          throw new UsageError("--format is json, csv or vcard.");
         const text = exportPeople(await store.allPeople(scope), format);
         if (values.out) {
           await Bun.write(values.out, text);
@@ -454,7 +612,9 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
       }
       case "mcp": {
         const secrets = options.secrets ?? keychainSecrets();
-        const hasAccounts = (await store.connections(scope)).some((c) => c.status === "connected");
+        const hasAccounts = (await store.connections(scope)).some(
+          (c) => c.status === "connected",
+        );
         let timer: ReturnType<typeof setInterval> | undefined;
         if (hasAccounts && !values["no-sync"]) {
           // Quiet: stdout carries only the protocol; problems go to stderr, which clients log.
@@ -469,7 +629,10 @@ export async function run(argv: string[], options: { secrets?: Secrets } = {}): 
           setTimeout(tick, 5_000);
           timer = setInterval(tick, 30 * 60_000);
         }
-        await serveStdio({ store, scope }, { name: "ambit", version: pkg.version });
+        await serveStdio(
+          { store, scope },
+          { name: "ambit", version: pkg.version },
+        );
         if (timer) clearInterval(timer);
         return 0;
       }
@@ -485,12 +648,15 @@ if (import.meta.main) {
   run(process.argv.slice(2)).then(
     (code) => process.exit(code),
     (e: unknown) => {
-      const usage = e instanceof UsageError || e instanceof UnrecognizedContactFileError;
+      const usage =
+        e instanceof UsageError || e instanceof UnrecognizedContactFileError;
       if (e instanceof GoogleAuthError) {
         process.stderr.write(`ambit: ${e.message}\n`);
         process.exit(1);
       }
-      process.stderr.write(`ambit: ${e instanceof Error ? e.message : String(e)}\n`);
+      process.stderr.write(
+        `ambit: ${e instanceof Error ? e.message : String(e)}\n`,
+      );
       process.exit(usage ? 2 : 1);
     },
   );

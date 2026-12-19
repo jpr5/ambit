@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AmbitStore, backupDatabase, listBackups, openSqlite, restoreDatabase } from "../src";
+import {
+  AmbitStore,
+  backupDatabase,
+  listBackups,
+  openSqlite,
+  restoreDatabase,
+} from "../src";
 
 const DAY = 86_400_000;
 const card = (name: string, email: string) =>
@@ -13,18 +19,25 @@ test("daily backups keep the newest seven, and a restore brings a day back", asy
   const path = join(dir, "ambit.db");
   const store = await AmbitStore.open(openSqlite(path));
   const scope = await store.localScope();
-  await store.importFile(scope, { label: "one.vcf", text: card("Ada Park", "ada@example.com") });
+  await store.importFile(scope, {
+    label: "one.vcf",
+    text: card("Ada Park", "ada@example.com"),
+  });
 
   const start = Date.UTC(2026, 11, 1);
   const first = backupDatabase(path, { now: start });
-  for (let day = 1; day <= 8; day++) backupDatabase(path, { now: start + day * DAY });
+  for (let day = 1; day <= 8; day++)
+    backupDatabase(path, { now: start + day * DAY });
   const backups = listBackups(path);
   expect(backups).toHaveLength(7);
   expect(backups[0]).toEndWith("ambit-2026-12-09.db");
   expect(existsSync(first.path)).toBe(false);
 
   // A change after the backups, then a restore of the newest backup, undoes the change.
-  await store.importFile(scope, { label: "two.vcf", text: card("Sam Rivera", "sam@example.org") });
+  await store.importFile(scope, {
+    label: "two.vcf",
+    text: card("Sam Rivera", "sam@example.org"),
+  });
   expect((await store.stats(scope)).people).toBe(2);
   await store.close();
 

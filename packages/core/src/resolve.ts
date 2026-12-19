@@ -29,7 +29,10 @@ import {
  */
 export interface PeopleIndex {
   /** People holding this identifier. */
-  withIdentifier(kind: StrongIdentifierKind, value: string): Promise<readonly string[]>;
+  withIdentifier(
+    kind: StrongIdentifierKind,
+    value: string,
+  ): Promise<readonly string[]>;
   /** People with this name key and this company key among their {@link companyKeysOf}. */
   withNameAt(nameKey: string, companyKey: string): Promise<readonly string[]>;
   /** People with this name key and this normalised phone number. */
@@ -81,13 +84,17 @@ export function domainCompanyKey(domain: string): string | null {
   const last = parts.at(-1) ?? "";
   const secondLast = parts.at(-2) ?? "";
   // Country second-level suffixes such as co.uk and com.au.
-  const suffixLength = parts.length >= 3 && last.length === 2 && secondLast.length <= 3 ? 2 : 1;
+  const suffixLength =
+    parts.length >= 3 && last.length === 2 && secondLast.length <= 3 ? 2 : 1;
   const label = parts.at(-1 - suffixLength);
   return label ? companyKey(label) || null : null;
 }
 
 /** The company keys a record (or a stored person) is known by: its roles' companies and its work domains. */
-export function companyKeysOf(companies: readonly string[], emails: readonly string[]): string[] {
+export function companyKeysOf(
+  companies: readonly string[],
+  emails: readonly string[],
+): string[] {
   const fromRoles = companies.map(companyKey);
   const fromMail = emails.flatMap((email) => {
     const domain = workDomain(email);
@@ -99,9 +106,15 @@ export function companyKeysOf(companies: readonly string[], emails: readonly str
 
 /** Normalise a record's identifiers and keys, dropping anything that does not parse. */
 export function recordKeys(record: ContactRecord): RecordKeys {
-  const emails = unique(record.emails.flatMap((raw) => normalizeEmail(raw) ?? []));
-  const linkedin = record.linkedinUrl ? normalizeLinkedInUrl(record.linkedinUrl) : null;
-  const phones = unique(record.phones.flatMap((raw) => normalizePhone(raw) ?? []));
+  const emails = unique(
+    record.emails.flatMap((raw) => normalizeEmail(raw) ?? []),
+  );
+  const linkedin = record.linkedinUrl
+    ? normalizeLinkedInUrl(record.linkedinUrl)
+    : null;
+  const phones = unique(
+    record.phones.flatMap((raw) => normalizePhone(raw) ?? []),
+  );
   const identifiers: Identifier[] = [
     ...emails.map((value) => ({ kind: "email" as const, value })),
     ...(linkedin ? [{ kind: "linkedin" as const, value: linkedin }] : []),
@@ -119,10 +132,14 @@ export function recordKeys(record: ContactRecord): RecordKeys {
 }
 
 /** Decide where a record goes. */
-export async function planImport(index: PeopleIndex, record: ContactRecord): Promise<ImportPlan> {
+export async function planImport(
+  index: PeopleIndex,
+  record: ContactRecord,
+): Promise<ImportPlan> {
   const keys = recordKeys(record);
   const strong = keys.identifiers.filter(
-    (id): id is Identifier & { kind: StrongIdentifierKind } => id.kind !== "phone",
+    (id): id is Identifier & { kind: StrongIdentifierKind } =>
+      id.kind !== "phone",
   );
   if (strong.length === 0 && keys.nameKey === null) {
     return { action: "skip", why: "nothing_to_identify" };
@@ -131,10 +148,16 @@ export async function planImport(index: PeopleIndex, record: ContactRecord): Pro
   // Rule 1: shared identifiers. Count how many of the record's identifiers each person holds.
   const found = new Map<string, { reason: MatchReason; count: number }>();
   for (const id of strong) {
-    for (const personId of unique(await index.withIdentifier(id.kind, id.value))) {
+    for (const personId of unique(
+      await index.withIdentifier(id.kind, id.value),
+    )) {
       const seen = found.get(personId);
       if (seen) seen.count += 1;
-      else found.set(personId, { reason: { by: id.kind, value: id.value }, count: 1 });
+      else
+        found.set(personId, {
+          reason: { by: id.kind, value: id.value },
+          count: 1,
+        });
     }
   }
   if (found.size > 0) {
@@ -146,7 +169,10 @@ export async function planImport(index: PeopleIndex, record: ContactRecord): Pro
       action: "update",
       personId: keep[0],
       matchedBy: keep[1].reason,
-      merges: rest.map(([personId, { reason }]) => ({ personId, matchedBy: reason })),
+      merges: rest.map(([personId, { reason }]) => ({
+        personId,
+        matchedBy: reason,
+      })),
       keys,
     };
   }
@@ -157,7 +183,11 @@ export async function planImport(index: PeopleIndex, record: ContactRecord): Pro
     for (const company of keys.companyKeys) {
       for (const personId of await index.withNameAt(keys.nameKey, company)) {
         if (!atCompany.has(personId)) {
-          atCompany.set(personId, { by: "name_and_company", name: keys.nameKey, company });
+          atCompany.set(personId, {
+            by: "name_and_company",
+            name: keys.nameKey,
+            company,
+          });
         }
       }
     }
@@ -168,9 +198,16 @@ export async function planImport(index: PeopleIndex, record: ContactRecord): Pro
     const withPhone = new Map<string, MatchReason>();
     for (const id of keys.identifiers) {
       if (id.kind !== "phone") continue;
-      for (const personId of await index.withNameAndPhone(keys.nameKey, id.value)) {
+      for (const personId of await index.withNameAndPhone(
+        keys.nameKey,
+        id.value,
+      )) {
         if (!withPhone.has(personId)) {
-          withPhone.set(personId, { by: "name_and_phone", name: keys.nameKey, phone: id.value });
+          withPhone.set(personId, {
+            by: "name_and_phone",
+            name: keys.nameKey,
+            phone: id.value,
+          });
         }
       }
     }
@@ -182,10 +219,20 @@ export async function planImport(index: PeopleIndex, record: ContactRecord): Pro
 }
 
 /** One candidate: update it. Several: a new person, naming them. None: no decision here. */
-function decide(candidates: Map<string, MatchReason>, keys: RecordKeys): ImportPlan | null {
+function decide(
+  candidates: Map<string, MatchReason>,
+  keys: RecordKeys,
+): ImportPlan | null {
   if (candidates.size === 0) return null;
-  if (candidates.size > 1) return { action: "create", keys, lookalikes: [...candidates.keys()] };
+  if (candidates.size > 1)
+    return { action: "create", keys, lookalikes: [...candidates.keys()] };
   const [entry] = candidates;
   if (!entry) return null;
-  return { action: "update", personId: entry[0], matchedBy: entry[1], merges: [], keys };
+  return {
+    action: "update",
+    personId: entry[0],
+    matchedBy: entry[1],
+    merges: [],
+    keys,
+  };
 }

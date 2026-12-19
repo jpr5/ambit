@@ -71,7 +71,12 @@ export type PersonView = {
     matchedBy: MatchReason | null;
     knownSince: string | null;
   }[];
-  merges: { id: string; mergedPersonId: string; reason: MatchReason | { by: "by_hand" }; createdAt: number }[];
+  merges: {
+    id: string;
+    mergedPersonId: string;
+    reason: MatchReason | { by: "by_hand" };
+    createdAt: number;
+  }[];
   tags: string[];
   relationship: Relationship;
   createdAt: number;
@@ -128,7 +133,12 @@ export type ReviewItem = {
 };
 
 export type ImportReport =
-  | { status: "already_imported"; sourceId: string; label: string; importedAt: number }
+  | {
+      status: "already_imported";
+      sourceId: string;
+      label: string;
+      importedAt: number;
+    }
   | {
       status: "imported";
       sourceId: string;
@@ -139,7 +149,11 @@ export type ImportReport =
       merged: number;
       skipped: number;
       /** Records that fit several people equally; a new person was made, and these are the lookalikes. */
-      lookalikes: { sourceRef: string; personId: string; lookalikeIds: string[] }[];
+      lookalikes: {
+        sourceRef: string;
+        personId: string;
+        lookalikeIds: string[];
+      }[];
       warnings: string[];
     };
 
@@ -152,7 +166,14 @@ export type AddFactResult =
 type Row = Record<string, unknown>;
 
 /** Tables whose rows belong to a person and carry origin_person_id: merges move them, splits move them back. */
-const PERSON_TABLES = ["identifiers", "roles", "facts", "appearances", "interactions", "person_tags"] as const;
+const PERSON_TABLES = [
+  "identifiers",
+  "roles",
+  "facts",
+  "appearances",
+  "interactions",
+  "person_tags",
+] as const;
 
 function parseJson<T>(text: unknown): T | null {
   if (typeof text !== "string") return null;
@@ -188,7 +209,10 @@ export class AmbitStore {
   }
 
   /** Open a store on a driver, bringing its schema up to date. */
-  static async open(db: SqlDriver, options: StoreOptions = {}): Promise<AmbitStore> {
+  static async open(
+    db: SqlDriver,
+    options: StoreOptions = {},
+  ): Promise<AmbitStore> {
     const store = new AmbitStore(db, options);
     await store.migrate();
     return store;
@@ -203,19 +227,20 @@ export class AmbitStore {
       "CREATE TABLE IF NOT EXISTS schema_migrations (version BIGINT PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)",
     );
     const applied = new Set(
-      (await this.db.all<{ version: number }>("SELECT version FROM schema_migrations")).map((r) =>
-        Number(r.version),
-      ),
+      (
+        await this.db.all<{ version: number }>(
+          "SELECT version FROM schema_migrations",
+        )
+      ).map((r) => Number(r.version)),
     );
     for (const migration of MIGRATIONS) {
       if (applied.has(migration.version)) continue;
       await this.db.transaction(async (tx) => {
         await tx.exec(migration.sql);
-        await tx.run("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)", [
-          migration.version,
-          migration.name,
-          this.now(),
-        ]);
+        await tx.run(
+          "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+          [migration.version, migration.name, this.now()],
+        );
       });
     }
   }
@@ -233,17 +258,14 @@ export class AmbitStore {
     const tenantId = this.id();
     const ownerId = this.id();
     await this.db.transaction(async (tx) => {
-      await tx.run("INSERT INTO tenants (id, name, created_at) VALUES (?, ?, ?)", [
-        tenantId,
-        "local",
-        this.now(),
-      ]);
-      await tx.run("INSERT INTO users (id, tenant_id, name, created_at) VALUES (?, ?, ?, ?)", [
-        ownerId,
-        tenantId,
-        "me",
-        this.now(),
-      ]);
+      await tx.run(
+        "INSERT INTO tenants (id, name, created_at) VALUES (?, ?, ?)",
+        [tenantId, "local", this.now()],
+      );
+      await tx.run(
+        "INSERT INTO users (id, tenant_id, name, created_at) VALUES (?, ?, ?, ?)",
+        [ownerId, tenantId, "me", this.now()],
+      );
     });
     return { tenantId, ownerId };
   }
@@ -253,17 +275,14 @@ export class AmbitStore {
     const tenantId = this.id();
     const ownerId = this.id();
     await this.db.transaction(async (tx) => {
-      await tx.run("INSERT INTO tenants (id, name, created_at) VALUES (?, ?, ?)", [
-        tenantId,
-        tenantName,
-        this.now(),
-      ]);
-      await tx.run("INSERT INTO users (id, tenant_id, name, created_at) VALUES (?, ?, ?, ?)", [
-        ownerId,
-        tenantId,
-        userName,
-        this.now(),
-      ]);
+      await tx.run(
+        "INSERT INTO tenants (id, name, created_at) VALUES (?, ?, ?)",
+        [tenantId, tenantName, this.now()],
+      );
+      await tx.run(
+        "INSERT INTO users (id, tenant_id, name, created_at) VALUES (?, ?, ?, ?)",
+        [ownerId, tenantId, userName, this.now()],
+      );
     });
     return { tenantId, ownerId };
   }
@@ -277,7 +296,15 @@ export class AmbitStore {
   ): Promise<void> {
     await tx.run(
       "INSERT INTO events (id, tenant_id, owner_id, kind, subject_id, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [this.id(), scope.tenantId, scope.ownerId, kind, subjectId, JSON.stringify(data), this.now()],
+      [
+        this.id(),
+        scope.tenantId,
+        scope.ownerId,
+        kind,
+        subjectId,
+        JSON.stringify(data),
+        this.now(),
+      ],
     );
   }
 
@@ -320,9 +347,16 @@ export class AmbitStore {
   }
 
   /** Import a contact file of any supported format. Importing the same file again changes nothing. */
-  async importFile(scope: Scope, file: { label: string; text: string }): Promise<ImportReport> {
+  async importFile(
+    scope: Scope,
+    file: { label: string; text: string },
+  ): Promise<ImportReport> {
     const hash = new Bun.CryptoHasher("sha256").update(file.text).digest("hex");
-    const [seen] = await this.db.all<{ id: string; label: string; imported_at: number }>(
+    const [seen] = await this.db.all<{
+      id: string;
+      label: string;
+      imported_at: number;
+    }>(
       "SELECT id, label, imported_at FROM sources WHERE tenant_id = ? AND owner_id = ? AND content_hash = ?",
       [scope.tenantId, scope.ownerId, hash],
     );
@@ -359,7 +393,11 @@ export class AmbitStore {
         updated: 0,
         merged: 0,
         skipped: 0,
-        lookalikes: [] as { sourceRef: string; personId: string; lookalikeIds: string[] }[],
+        lookalikes: [] as {
+          sourceRef: string;
+          personId: string;
+          lookalikeIds: string[];
+        }[],
         warnings: [...parsed.warnings],
       };
       const index = this.index(scope, tx);
@@ -369,7 +407,13 @@ export class AmbitStore {
           report.skipped++;
           continue;
         }
-        const personId = await this.applyPlan(tx, scope, plan, record, sourceId);
+        const personId = await this.applyPlan(
+          tx,
+          scope,
+          plan,
+          record,
+          sourceId,
+        );
         if (plan.action === "create") {
           report.created++;
           if (plan.lookalikes.length > 0) {
@@ -415,12 +459,21 @@ export class AmbitStore {
         "INSERT INTO people (id, tenant_id, owner_id, display_name, name_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         [personId, ...s, record.displayName, plan.keys.nameKey, now, now],
       );
-      await this.event(tx, scope, "person_created", personId, { sourceId, ref: record.sourceRef });
+      await this.event(tx, scope, "person_created", personId, {
+        sourceId,
+        ref: record.sourceRef,
+      });
     } else {
       personId = plan.personId;
       matchedBy = plan.matchedBy;
       for (const merge of plan.merges) {
-        await this.mergeInto(tx, scope, personId, merge.personId, merge.matchedBy);
+        await this.mergeInto(
+          tx,
+          scope,
+          personId,
+          merge.personId,
+          merge.matchedBy,
+        );
       }
       await tx.run(
         `UPDATE people SET display_name = COALESCE(display_name, ?), name_key = COALESCE(name_key, ?), updated_at = ?
@@ -457,7 +510,16 @@ export class AmbitStore {
       await tx.run(
         `INSERT INTO roles (id, tenant_id, owner_id, person_id, origin_person_id, company_id, title, source_id, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, owner_id, origin_person_id, company_id, title) DO NOTHING`,
-        [this.id(), ...s, personId, personId, companyId, role.title ?? "", sourceId, now],
+        [
+          this.id(),
+          ...s,
+          personId,
+          personId,
+          companyId,
+          role.title ?? "",
+          sourceId,
+          now,
+        ],
       );
     }
 
@@ -500,7 +562,11 @@ export class AmbitStore {
     return personId;
   }
 
-  private async companyId(tx: SqlDriver, scope: Scope, name: string): Promise<string | null> {
+  private async companyId(
+    tx: SqlDriver,
+    scope: Scope,
+    name: string,
+  ): Promise<string | null> {
     const key = toCompanyKey(name);
     if (key === "") return null;
     await tx.run(
@@ -524,11 +590,10 @@ export class AmbitStore {
   ): Promise<string> {
     const s = [scope.tenantId, scope.ownerId];
     for (const table of PERSON_TABLES) {
-      await tx.run(`UPDATE ${table} SET person_id = ? WHERE person_id = ? AND tenant_id = ? AND owner_id = ?`, [
-        keptId,
-        mergedId,
-        ...s,
-      ]);
+      await tx.run(
+        `UPDATE ${table} SET person_id = ? WHERE person_id = ? AND tenant_id = ? AND owner_id = ?`,
+        [keptId, mergedId, ...s],
+      );
     }
     await tx.run(
       "UPDATE people SET merged_into = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND owner_id = ?",
@@ -544,13 +609,18 @@ export class AmbitStore {
       "INSERT INTO merges (id, tenant_id, owner_id, kept_person_id, merged_person_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       [mergeId, ...s, keptId, mergedId, JSON.stringify(reason), this.now()],
     );
-    await this.event(tx, scope, "merged", keptId, { mergeId, mergedId, reason });
+    await this.event(tx, scope, "merged", keptId, {
+      mergeId,
+      mergedId,
+      reason,
+    });
     return mergeId;
   }
 
   /** Merge two people by hand. Returns the merge, which {@link split} undoes. */
   async merge(scope: Scope, keepId: string, absorbId: string): Promise<string> {
-    if (keepId === absorbId) throw new Error("A person cannot be merged into themselves");
+    if (keepId === absorbId)
+      throw new Error("A person cannot be merged into themselves");
     return this.db.transaction(async (tx) => {
       for (const id of [keepId, absorbId]) {
         const [row] = await tx.all<{ merged_into: string | null }>(
@@ -558,7 +628,8 @@ export class AmbitStore {
           [id, scope.tenantId, scope.ownerId],
         );
         if (!row) throw new Error(`No person ${id}`);
-        if (row.merged_into) throw new Error(`${id} was already merged into ${row.merged_into}`);
+        if (row.merged_into)
+          throw new Error(`${id} was already merged into ${row.merged_into}`);
       }
       return this.mergeInto(tx, scope, keepId, absorbId, { by: "by_hand" });
     });
@@ -580,11 +651,15 @@ export class AmbitStore {
         [mergeId, ...s],
       );
       if (!merge) throw new Error(`No merge ${mergeId}`);
-      if (merge.split_at !== null) throw new Error(`Merge ${mergeId} was already split`);
+      if (merge.split_at !== null)
+        throw new Error(`Merge ${mergeId} was already split`);
       // Everyone whose rows came along with the merged person: them, and those merged into them
       // before this merge, transitively, not counting merges already split.
       const group = new Set([merge.merged_person_id]);
-      const earlier = await tx.all<{ kept_person_id: string; merged_person_id: string }>(
+      const earlier = await tx.all<{
+        kept_person_id: string;
+        merged_person_id: string;
+      }>(
         "SELECT kept_person_id, merged_person_id FROM merges WHERE tenant_id = ? AND owner_id = ? AND split_at IS NULL AND id <> ?",
         [...s, mergeId],
       );
@@ -617,7 +692,10 @@ export class AmbitStore {
           [merge.merged_person_id, ...others, ...s],
         );
       }
-      await tx.run("UPDATE merges SET split_at = ? WHERE id = ?", [this.now(), mergeId]);
+      await tx.run("UPDATE merges SET split_at = ? WHERE id = ?", [
+        this.now(),
+        mergeId,
+      ]);
       await this.event(tx, scope, "split", merge.kept_person_id, {
         mergeId,
         restored: merge.merged_person_id,
@@ -642,15 +720,23 @@ export class AmbitStore {
     const key = factKey(fact.kind, fact.value);
     if (value === null || key === null) return { status: "invalid" };
     // The same fact, on this person or anyone merged into them, removed or not.
-    const [existing] = await tx.all<{ id: string; status: FactStatus; value: string }>(
+    const [existing] = await tx.all<{
+      id: string;
+      status: FactStatus;
+      value: string;
+    }>(
       "SELECT id, status, value FROM facts WHERE person_id = ? AND key = ? AND tenant_id = ? AND owner_id = ? ORDER BY created_at, id LIMIT 1",
       [personId, key, scope.tenantId, scope.ownerId],
     );
     if (existing) {
-      if (existing.status === "removed") return { status: "removed_before", factId: existing.id };
+      if (existing.status === "removed")
+        return { status: "removed_before", factId: existing.id };
       // The same birthday, now with its year: keep the fuller date.
       if (isMoreSpecificDate(existing.value, value)) {
-        await tx.run("UPDATE facts SET value = ? WHERE id = ?", [value, existing.id]);
+        await tx.run("UPDATE facts SET value = ? WHERE id = ?", [
+          value,
+          existing.id,
+        ]);
       }
       return { status: "exists", factId: existing.id };
     }
@@ -705,13 +791,20 @@ export class AmbitStore {
         quote: fact.quote ?? null,
       });
       if (result.status === "added") {
-        await this.event(tx, scope, "fact_added", live, { factId: result.factId, kind: fact.kind });
+        await this.event(tx, scope, "fact_added", live, {
+          factId: result.factId,
+          kind: fact.kind,
+        });
       }
       return result;
     });
   }
 
-  private async setFactStatus(scope: Scope, factId: string, status: FactStatus): Promise<boolean> {
+  private async setFactStatus(
+    scope: Scope,
+    factId: string,
+    status: FactStatus,
+  ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       const [fact] = await tx.all<{ person_id: string }>(
         "SELECT person_id FROM facts WHERE id = ? AND tenant_id = ? AND owner_id = ?",
@@ -744,7 +837,11 @@ export class AmbitStore {
   }
 
   /** The person an ID names now: themselves, or whoever they were merged into. */
-  private async resolvePersonId(tx: SqlDriver, scope: Scope, personId: string): Promise<string | null> {
+  private async resolvePersonId(
+    tx: SqlDriver,
+    scope: Scope,
+    personId: string,
+  ): Promise<string | null> {
     const [row] = await tx.all<{ id: string; merged_into: string | null }>(
       "SELECT id, merged_into FROM people WHERE id = ? AND tenant_id = ? AND owner_id = ?",
       [personId, scope.tenantId, scope.ownerId],
@@ -753,15 +850,25 @@ export class AmbitStore {
     return row.merged_into ?? row.id;
   }
 
-  private async summaries(scope: Scope, ids: string[]): Promise<PersonSummary[]> {
+  private async summaries(
+    scope: Scope,
+    ids: string[],
+  ): Promise<PersonSummary[]> {
     if (ids.length === 0) return [];
     const marks = ids.map(() => "?").join(", ");
     const s = [scope.tenantId, scope.ownerId];
-    const people = await this.db.all<{ id: string; display_name: string | null }>(
+    const people = await this.db.all<{
+      id: string;
+      display_name: string | null;
+    }>(
       `SELECT id, display_name FROM people WHERE id IN (${marks}) AND tenant_id = ? AND owner_id = ?`,
       [...ids, ...s],
     );
-    const roles = await this.db.all<{ person_id: string; name: string; title: string }>(
+    const roles = await this.db.all<{
+      person_id: string;
+      name: string;
+      title: string;
+    }>(
       `SELECT r.person_id, c.name, r.title FROM roles r JOIN companies c ON c.id = r.company_id
        WHERE r.person_id IN (${marks}) AND r.tenant_id = ? AND r.owner_id = ? ORDER BY r.created_at, r.id`,
       [...ids, ...s],
@@ -779,7 +886,11 @@ export class AmbitStore {
         {
           id,
           name: person.display_name,
-          headline: role ? (role.title ? `${role.title} at ${role.name}` : role.name) : null,
+          headline: role
+            ? role.title
+              ? `${role.title} at ${role.name}`
+              : role.name
+            : null,
           email: emails.find((e) => e.person_id === id)?.value ?? null,
         },
       ];
@@ -787,7 +898,11 @@ export class AmbitStore {
   }
 
   /** Search people by name, email, phone, LinkedIn profile or company. */
-  async searchPeople(scope: Scope, query: string, limit = 20): Promise<PersonSummary[]> {
+  async searchPeople(
+    scope: Scope,
+    query: string,
+    limit = 20,
+  ): Promise<PersonSummary[]> {
     const text = query.trim();
     const s = [scope.tenantId, scope.ownerId];
     if (text === "") {
@@ -820,7 +935,11 @@ export class AmbitStore {
   }
 
   /** People who work, or worked, at a company: by role, or by a work email at its domain. */
-  async peopleAt(scope: Scope, company: string, limit = 50): Promise<PersonSummary[]> {
+  async peopleAt(
+    scope: Scope,
+    company: string,
+    limit = 50,
+  ): Promise<PersonSummary[]> {
     const key = toCompanyKey(company);
     if (key === "") return [];
     const rows = await this.db.all<{ id: string }>(
@@ -853,7 +972,11 @@ export class AmbitStore {
       [id, ...s],
     );
     if (!person) return null;
-    const identifiers = await this.db.all<{ kind: string; value: string; raw: string }>(
+    const identifiers = await this.db.all<{
+      kind: string;
+      value: string;
+      raw: string;
+    }>(
       "SELECT kind, value, raw FROM identifiers WHERE person_id = ? AND tenant_id = ? AND owner_id = ? ORDER BY created_at, id",
       [id, ...s],
     );
@@ -918,7 +1041,9 @@ export class AmbitStore {
       merges: merges.map((m) => ({
         id: String(m.id),
         mergedPersonId: String(m.merged_person_id),
-        reason: parseJson<MatchReason | { by: "by_hand" }>(m.reason) ?? { by: "by_hand" },
+        reason: parseJson<MatchReason | { by: "by_hand" }>(m.reason) ?? {
+          by: "by_hand",
+        },
         createdAt: Number(m.created_at),
       })),
       tags: tags.map((t) => t.name),
@@ -927,7 +1052,6 @@ export class AmbitStore {
       updatedAt: person.updated_at,
     };
   }
-
 
   // Connections: mail and calendar accounts, each one source.
 
@@ -940,7 +1064,8 @@ export class AmbitStore {
       settings: parseJson<Record<string, unknown>>(row.settings) ?? {},
       state: parseJson<Record<string, unknown>>(row.state) ?? {},
       status: row.status as Connection["status"],
-      lastSyncedAt: row.last_synced_at === null ? null : Number(row.last_synced_at),
+      lastSyncedAt:
+        row.last_synced_at === null ? null : Number(row.last_synced_at),
       lastError: (row.last_error as string | null) ?? null,
       createdAt: Number(row.created_at),
     };
@@ -964,26 +1089,55 @@ export class AmbitStore {
         [...s, provider, accountKey],
       );
       if (existing) {
-        await tx.run("UPDATE connections SET settings = ?, status = 'connected', last_error = NULL WHERE id = ?", [
-          JSON.stringify(settings),
-          existing.id,
-        ]);
-        await this.event(tx, scope, "reconnected", String(existing.id), { provider, account: accountKey });
-        return this.toConnection({ ...existing, settings: JSON.stringify(settings), status: "connected", last_error: null });
+        await tx.run(
+          "UPDATE connections SET settings = ?, status = 'connected', last_error = NULL WHERE id = ?",
+          [JSON.stringify(settings), existing.id],
+        );
+        await this.event(tx, scope, "reconnected", String(existing.id), {
+          provider,
+          account: accountKey,
+        });
+        return this.toConnection({
+          ...existing,
+          settings: JSON.stringify(settings),
+          status: "connected",
+          last_error: null,
+        });
       }
       const sourceId = this.id();
       await tx.run(
         "INSERT INTO sources (id, tenant_id, owner_id, kind, format, label, content_hash, record_count, imported_at) VALUES (?, ?, ?, 'connection', ?, ?, ?, 0, ?)",
-        [sourceId, ...s, provider, accountKey, `connection:${provider}:${accountKey}`, this.now()],
+        [
+          sourceId,
+          ...s,
+          provider,
+          accountKey,
+          `connection:${provider}:${accountKey}`,
+          this.now(),
+        ],
       );
       const id = this.id();
       const now = this.now();
       await tx.run(
         "INSERT INTO connections (id, tenant_id, owner_id, provider, account, source_id, settings, state, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 'connected', ?)",
-        [id, ...s, provider, accountKey, sourceId, JSON.stringify(settings), now],
+        [
+          id,
+          ...s,
+          provider,
+          accountKey,
+          sourceId,
+          JSON.stringify(settings),
+          now,
+        ],
       );
-      await this.event(tx, scope, "connected", id, { provider, account: accountKey });
-      const [row] = await tx.all<Row>("SELECT * FROM connections WHERE id = ?", [id]);
+      await this.event(tx, scope, "connected", id, {
+        provider,
+        account: accountKey,
+      });
+      const [row] = await tx.all<Row>(
+        "SELECT * FROM connections WHERE id = ?",
+        [id],
+      );
       if (!row) throw new Error("unreachable: connection just inserted");
       return this.toConnection(row);
     });
@@ -1027,27 +1181,32 @@ export class AmbitStore {
       values.push(update.lastError);
     }
     if (sets.length === 0) return;
-    await this.db.run(`UPDATE connections SET ${sets.join(", ")} WHERE id = ? AND tenant_id = ? AND owner_id = ?`, [
-      ...values,
-      connectionId,
-      scope.tenantId,
-      scope.ownerId,
-    ]);
+    await this.db.run(
+      `UPDATE connections SET ${sets.join(", ")} WHERE id = ? AND tenant_id = ? AND owner_id = ?`,
+      [...values, connectionId, scope.tenantId, scope.ownerId],
+    );
   }
 
   /**
    * Stop syncing an account. With `forget`, also delete every interaction it brought in. People it
    * added stay, with anything else known about them; their scores fall back to what is left.
    */
-  async disconnect(scope: Scope, connectionId: string, options: { forget?: boolean } = {}): Promise<{ forgotten: number }> {
+  async disconnect(
+    scope: Scope,
+    connectionId: string,
+    options: { forget?: boolean } = {},
+  ): Promise<{ forgotten: number }> {
     const s = [scope.tenantId, scope.ownerId];
     return this.db.transaction(async (tx) => {
-      const [row] = await tx.all<Row>("SELECT * FROM connections WHERE id = ? AND tenant_id = ? AND owner_id = ?", [
-        connectionId,
-        ...s,
-      ]);
+      const [row] = await tx.all<Row>(
+        "SELECT * FROM connections WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+        [connectionId, ...s],
+      );
       if (!row) throw new Error(`No connection ${connectionId}`);
-      await tx.run("UPDATE connections SET status = 'disconnected', state = '{}' WHERE id = ?", [connectionId]);
+      await tx.run(
+        "UPDATE connections SET status = 'disconnected', state = '{}' WHERE id = ?",
+        [connectionId],
+      );
       let forgotten = 0;
       if (options.forget) {
         const deleted = await tx.all(
@@ -1055,9 +1214,15 @@ export class AmbitStore {
           [row.source_id, ...s],
         );
         forgotten = deleted.length;
-        await tx.run("DELETE FROM appearances WHERE source_id = ? AND tenant_id = ? AND owner_id = ?", [row.source_id, ...s]);
+        await tx.run(
+          "DELETE FROM appearances WHERE source_id = ? AND tenant_id = ? AND owner_id = ?",
+          [row.source_id, ...s],
+        );
       }
-      await this.event(tx, scope, "disconnected", connectionId, { forget: options.forget === true, forgotten });
+      await this.event(tx, scope, "disconnected", connectionId, {
+        forget: options.forget === true,
+        forgotten,
+      });
       return { forgotten };
     });
   }
@@ -1067,16 +1232,28 @@ export class AmbitStore {
    * matched by the same rules as an import. Someone unknown becomes a new person only when the
    * interaction allows it (mail you sent, meetings): see `interactionFromMail`.
    */
-  async recordInteractions(scope: Scope, sourceId: string, found: readonly FoundInteraction[]): Promise<InteractionReport> {
-    const report: InteractionReport = { added: 0, newPeople: 0, unknownSkipped: 0 };
+  async recordInteractions(
+    scope: Scope,
+    sourceId: string,
+    found: readonly FoundInteraction[],
+  ): Promise<InteractionReport> {
+    const report: InteractionReport = {
+      added: 0,
+      newPeople: 0,
+      unknownSkipped: 0,
+    };
     if (found.length === 0) return report;
     // Mail you sent and meetings first: a reply in the same batch then finds the person they added.
-    const ordered = [...found].sort((a, b) => Number(b.mayCreatePeople) - Number(a.mayCreatePeople));
+    const ordered = [...found].sort(
+      (a, b) => Number(b.mayCreatePeople) - Number(a.mayCreatePeople),
+    );
     return this.db.transaction(async (tx) => {
       const index = this.index(scope, tx);
       for (const interaction of ordered) {
         for (const counterpart of interaction.counterparts) {
-          const record = emptyContact(`${interaction.kind} ${interaction.externalId}`);
+          const record = emptyContact(
+            `${interaction.kind} ${interaction.externalId}`,
+          );
           record.displayName = counterpart.name;
           record.emails = [counterpart.email];
           const plan = await planImport(index, record);
@@ -1085,7 +1262,14 @@ export class AmbitStore {
             report.unknownSkipped++;
             continue;
           }
-          const personId = await this.applyPlan(tx, scope, plan, record, sourceId, "once");
+          const personId = await this.applyPlan(
+            tx,
+            scope,
+            plan,
+            record,
+            sourceId,
+            "once",
+          );
           if (plan.action === "create") report.newPeople++;
           const inserted = await tx.all(
             `INSERT INTO interactions (id, tenant_id, owner_id, person_id, origin_person_id, source_id, external_id, kind, direction, at, subject, created_at)
@@ -1114,7 +1298,11 @@ export class AmbitStore {
   }
 
   /** Which of these ids from a source are already recorded, so a sync can skip fetching them again. */
-  async recordedExternalIds(scope: Scope, sourceId: string, externalIds: readonly string[]): Promise<Set<string>> {
+  async recordedExternalIds(
+    scope: Scope,
+    sourceId: string,
+    externalIds: readonly string[],
+  ): Promise<Set<string>> {
     const known = new Set<string>();
     for (let i = 0; i < externalIds.length; i += 500) {
       const chunk = externalIds.slice(i, i + 500);
@@ -1147,11 +1335,16 @@ export class AmbitStore {
 
   // Relationships: scores, closeness, going cold.
 
-  private async interactionRows(scope: Scope, personId: string | null): Promise<(Interaction & { personId: string; subject: string | null })[]> {
+  private async interactionRows(
+    scope: Scope,
+    personId: string | null,
+  ): Promise<(Interaction & { personId: string; subject: string | null })[]> {
     const rows = await this.db.all<Row>(
       `SELECT person_id, kind, direction, at, subject FROM interactions
        WHERE tenant_id = ? AND owner_id = ?${personId ? " AND person_id = ?" : ""} ORDER BY at, id`,
-      personId ? [scope.tenantId, scope.ownerId, personId] : [scope.tenantId, scope.ownerId],
+      personId
+        ? [scope.tenantId, scope.ownerId, personId]
+        : [scope.tenantId, scope.ownerId],
     );
     return rows.map((r) => ({
       personId: String(r.person_id),
@@ -1170,13 +1363,16 @@ export class AmbitStore {
     const computed = scoreRelationship(interactions, now);
     const cooling = coolingOff(interactions, now);
     const next = interactions.find((i) => i.at > now && i.kind === "meeting");
-    const pinned = person.pinned_score !== null && person.pinned_score !== undefined;
+    const pinned =
+      person.pinned_score !== null && person.pinned_score !== undefined;
     const explanation = explainScore(computed);
     return {
       score: pinned ? Number(person.pinned_score) : computed.score,
       pinned,
       computed,
-      explanation: pinned ? `Pinned at ${person.pinned_score}. ${explanation}` : explanation,
+      explanation: pinned
+        ? `Pinned at ${person.pinned_score}. ${explanation}`
+        : explanation,
       closeness: person.closeness ?? null,
       cooling,
       coolingExplanation: cooling ? explainCooling(cooling) : null,
@@ -1185,23 +1381,41 @@ export class AmbitStore {
   }
 
   /** How strong a relationship is, and why. Null for an unknown person. */
-  async relationship(scope: Scope, personId: string, now: number = this.now()): Promise<Relationship | null> {
+  async relationship(
+    scope: Scope,
+    personId: string,
+    now: number = this.now(),
+  ): Promise<Relationship | null> {
     const id = await this.resolvePersonId(this.db, scope, personId);
     if (!id) return null;
-    const [person] = await this.db.all<{ closeness: Closeness | null; pinned_score: number | null }>(
+    const [person] = await this.db.all<{
+      closeness: Closeness | null;
+      pinned_score: number | null;
+    }>(
       "SELECT closeness, pinned_score FROM people WHERE id = ? AND tenant_id = ? AND owner_id = ?",
       [id, scope.tenantId, scope.ownerId],
     );
     if (!person) return null;
-    return this.relationshipFrom(await this.interactionRows(scope, id), person, now);
+    return this.relationshipFrom(
+      await this.interactionRows(scope, id),
+      person,
+      now,
+    );
   }
 
   private async everyRelationship(scope: Scope, now: number) {
-    const people = await this.db.all<{ id: string; closeness: Closeness | null; pinned_score: number | null }>(
+    const people = await this.db.all<{
+      id: string;
+      closeness: Closeness | null;
+      pinned_score: number | null;
+    }>(
       "SELECT id, closeness, pinned_score FROM people WHERE tenant_id = ? AND owner_id = ? AND merged_into IS NULL",
       [scope.tenantId, scope.ownerId],
     );
-    const byPerson = new Map<string, (Interaction & { subject: string | null })[]>();
+    const byPerson = new Map<
+      string,
+      (Interaction & { subject: string | null })[]
+    >();
     for (const row of await this.interactionRows(scope, null)) {
       const list = byPerson.get(row.personId) ?? [];
       list.push(row);
@@ -1209,15 +1423,27 @@ export class AmbitStore {
     }
     return people.map((p) => {
       const interactions = byPerson.get(p.id) ?? [];
-      return { id: p.id, interactions, relationship: this.relationshipFrom(interactions, p, now) };
+      return {
+        id: p.id,
+        interactions,
+        relationship: this.relationshipFrom(interactions, p, now),
+      };
     });
   }
 
   /** The strongest relationships first. People with no score at all are left out. */
-  async strongest(scope: Scope, limit = 20, now: number = this.now()): Promise<(PersonSummary & { score: number; explanation: string })[]> {
+  async strongest(
+    scope: Scope,
+    limit = 20,
+    now: number = this.now(),
+  ): Promise<(PersonSummary & { score: number; explanation: string })[]> {
     const ranked = (await this.everyRelationship(scope, now))
       .filter((r) => r.relationship.score > 0)
-      .sort((a, b) => b.relationship.score - a.relationship.score || a.id.localeCompare(b.id))
+      .sort(
+        (a, b) =>
+          b.relationship.score - a.relationship.score ||
+          a.id.localeCompare(b.id),
+      )
       .slice(0, limit);
     const summaries = await this.summaries(
       scope,
@@ -1225,7 +1451,15 @@ export class AmbitStore {
     );
     return ranked.flatMap((r) => {
       const summary = summaries.find((x) => x.id === r.id);
-      return summary ? [{ ...summary, score: r.relationship.score, explanation: r.relationship.explanation }] : [];
+      return summary
+        ? [
+            {
+              ...summary,
+              score: r.relationship.score,
+              explanation: r.relationship.explanation,
+            },
+          ]
+        : [];
     });
   }
 
@@ -1241,13 +1475,22 @@ export class AmbitStore {
   ): Promise<(PersonSummary & { strengthThen: number; why: string })[]> {
     const ranked = (await this.everyRelationship(scope, now))
       .filter((r) => r.relationship.cooling !== null)
-      .filter((r) => r.relationship.closeness !== "distant" && r.relationship.closeness !== "do_not_suggest")
+      .filter(
+        (r) =>
+          r.relationship.closeness !== "distant" &&
+          r.relationship.closeness !== "do_not_suggest",
+      )
       .map((r) => ({
         id: r.id,
         why: r.relationship.coolingExplanation ?? "",
-        strengthThen: scoreRelationship(r.interactions, r.relationship.cooling?.lastContact ?? now).score,
+        strengthThen: scoreRelationship(
+          r.interactions,
+          r.relationship.cooling?.lastContact ?? now,
+        ).score,
       }))
-      .sort((a, b) => b.strengthThen - a.strengthThen || a.id.localeCompare(b.id))
+      .sort(
+        (a, b) => b.strengthThen - a.strengthThen || a.id.localeCompare(b.id),
+      )
       .slice(0, limit);
     const summaries = await this.summaries(
       scope,
@@ -1255,21 +1498,38 @@ export class AmbitStore {
     );
     return ranked.flatMap((r) => {
       const summary = summaries.find((x) => x.id === r.id);
-      return summary ? [{ ...summary, strengthThen: r.strengthThen, why: r.why }] : [];
+      return summary
+        ? [{ ...summary, strengthThen: r.strengthThen, why: r.why }]
+        : [];
     });
   }
 
   /** Mark someone close, distant, or not to be suggested; null clears it. */
-  async setCloseness(scope: Scope, personId: string, closeness: Closeness | null): Promise<void> {
-    await this.updatePerson(scope, personId, "closeness", closeness, { closeness });
+  async setCloseness(
+    scope: Scope,
+    personId: string,
+    closeness: Closeness | null,
+  ): Promise<void> {
+    await this.updatePerson(scope, personId, "closeness", closeness, {
+      closeness,
+    });
   }
 
   /** Pin a score from 0 to 100 that the formula will not override; null unpins. */
-  async pinScore(scope: Scope, personId: string, score: number | null): Promise<void> {
-    if (score !== null && (!Number.isInteger(score) || score < 0 || score > 100)) {
+  async pinScore(
+    scope: Scope,
+    personId: string,
+    score: number | null,
+  ): Promise<void> {
+    if (
+      score !== null &&
+      (!Number.isInteger(score) || score < 0 || score > 100)
+    ) {
       throw new Error("A pinned score is a whole number from 0 to 100");
     }
-    await this.updatePerson(scope, personId, "pinned_score", score, { pinnedScore: score });
+    await this.updatePerson(scope, personId, "pinned_score", score, {
+      pinnedScore: score,
+    });
   }
 
   private async updatePerson(
@@ -1282,13 +1542,10 @@ export class AmbitStore {
     await this.db.transaction(async (tx) => {
       const id = await this.resolvePersonId(tx, scope, personId);
       if (!id) throw new Error(`No person ${personId}`);
-      await tx.run(`UPDATE people SET ${column} = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND owner_id = ?`, [
-        value,
-        this.now(),
-        id,
-        scope.tenantId,
-        scope.ownerId,
-      ]);
+      await tx.run(
+        `UPDATE people SET ${column} = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND owner_id = ?`,
+        [value, this.now(), id, scope.tenantId, scope.ownerId],
+      );
       await this.event(tx, scope, `person_${column}`, id, eventData);
     });
   }
@@ -1296,7 +1553,11 @@ export class AmbitStore {
   // Tags.
 
   /** Tag a person. Tags are case-insensitive: "Investor" and "investor" are one tag. */
-  async tag(scope: Scope, personId: string, name: string): Promise<{ tag: string; added: boolean }> {
+  async tag(
+    scope: Scope,
+    personId: string,
+    name: string,
+  ): Promise<{ tag: string; added: boolean }> {
     const tagName = name.trim().replace(/\s+/g, " ");
     const key = tagName.toLowerCase();
     if (key === "") throw new Error("A tag needs a name");
@@ -1337,7 +1598,8 @@ export class AmbitStore {
            AND tag_id IN (SELECT id FROM tags WHERE key = ? AND tenant_id = ? AND owner_id = ?) RETURNING id`,
         [id, ...s, name.trim().replace(/\s+/g, " ").toLowerCase(), ...s],
       );
-      if (removed.length > 0) await this.event(tx, scope, "untagged", id, { tag: name });
+      if (removed.length > 0)
+        await this.event(tx, scope, "untagged", id, { tag: name });
       return removed.length > 0;
     });
   }
@@ -1358,7 +1620,11 @@ export class AmbitStore {
        JOIN person_tags pt ON pt.person_id = p.id JOIN tags t ON t.id = pt.tag_id
        WHERE p.tenant_id = ? AND p.owner_id = ? AND p.merged_into IS NULL AND t.key = ?
        ORDER BY p.display_name, p.id`,
-      [scope.tenantId, scope.ownerId, name.trim().replace(/\s+/g, " ").toLowerCase()],
+      [
+        scope.tenantId,
+        scope.ownerId,
+        name.trim().replace(/\s+/g, " ").toLowerCase(),
+      ],
     );
     return this.summaries(
       scope,
@@ -1384,7 +1650,10 @@ export class AmbitStore {
       kind: r.kind as FactKind,
       value: String(r.value),
       status: r.status as FactStatus,
-      source: { kind: r.source_kind as FactSourceKind, ref: (r.source_ref as string | null) ?? null },
+      source: {
+        kind: r.source_kind as FactSourceKind,
+        ref: (r.source_ref as string | null) ?? null,
+      },
       quote: (r.quote as string | null) ?? null,
       createdAt: Number(r.created_at),
     }));
@@ -1405,9 +1674,15 @@ export class AmbitStore {
   }
 
   /** Merges still in place, newest first, with both names, for review. */
-  async listMerges(
-    scope: Scope,
-  ): Promise<{ id: string; kept: PersonSummary; merged: string | null; reason: MatchReason | { by: "by_hand" }; createdAt: number }[]> {
+  async listMerges(scope: Scope): Promise<
+    {
+      id: string;
+      kept: PersonSummary;
+      merged: string | null;
+      reason: MatchReason | { by: "by_hand" };
+      createdAt: number;
+    }[]
+  > {
     const rows = await this.db.all<Row>(
       `SELECT m.id, m.kept_person_id, m.reason, m.created_at, p.display_name AS merged_name FROM merges m
        JOIN people p ON p.id = m.merged_person_id
@@ -1426,7 +1701,9 @@ export class AmbitStore {
           id: String(r.id),
           kept: person,
           merged: (r.merged_name as string | null) ?? null,
-          reason: parseJson<MatchReason | { by: "by_hand" }>(r.reason) ?? { by: "by_hand" },
+          reason: parseJson<MatchReason | { by: "by_hand" }>(r.reason) ?? {
+            by: "by_hand",
+          },
           createdAt: Number(r.created_at),
         },
       ];
@@ -1434,15 +1711,31 @@ export class AmbitStore {
   }
 
   /** How big the network is. */
-  async stats(scope: Scope): Promise<{ people: number; companies: number; sources: number; facts: number }> {
+  async stats(scope: Scope): Promise<{
+    people: number;
+    companies: number;
+    sources: number;
+    facts: number;
+  }> {
     const count = async (sql: string) =>
-      Number((await this.db.all<{ count: number }>(sql, [scope.tenantId, scope.ownerId]))[0]?.count ?? 0);
+      Number(
+        (
+          await this.db.all<{ count: number }>(sql, [
+            scope.tenantId,
+            scope.ownerId,
+          ])
+        )[0]?.count ?? 0,
+      );
     return {
       people: await count(
         "SELECT COUNT(*) AS count FROM people WHERE tenant_id = ? AND owner_id = ? AND merged_into IS NULL",
       ),
-      companies: await count("SELECT COUNT(*) AS count FROM companies WHERE tenant_id = ? AND owner_id = ?"),
-      sources: await count("SELECT COUNT(*) AS count FROM sources WHERE tenant_id = ? AND owner_id = ?"),
+      companies: await count(
+        "SELECT COUNT(*) AS count FROM companies WHERE tenant_id = ? AND owner_id = ?",
+      ),
+      sources: await count(
+        "SELECT COUNT(*) AS count FROM sources WHERE tenant_id = ? AND owner_id = ?",
+      ),
       facts: await count(
         "SELECT COUNT(*) AS count FROM facts WHERE tenant_id = ? AND owner_id = ? AND status <> 'removed'",
       ),
@@ -1457,13 +1750,22 @@ export class AmbitStore {
 /** The text a record gave for an identifier, so the person sees what they typed, not only the key. */
 function rawFor(record: ContactRecord, kind: string, value: string): string {
   const candidates =
-    kind === "email" ? record.emails : kind === "phone" ? record.phones : [record.linkedinUrl ?? ""];
-  return candidates.find((raw) => raw.trim() !== "" && sameIdentifier(kind, raw, value)) ?? value;
+    kind === "email"
+      ? record.emails
+      : kind === "phone"
+        ? record.phones
+        : [record.linkedinUrl ?? ""];
+  return (
+    candidates.find(
+      (raw) => raw.trim() !== "" && sameIdentifier(kind, raw, value),
+    ) ?? value
+  );
 }
 
 function sameIdentifier(kind: string, raw: string, value: string): boolean {
   const text = raw.trim();
-  if (kind === "email") return text.replace(/^mailto:/i, "").toLowerCase() === value;
+  if (kind === "email")
+    return text.replace(/^mailto:/i, "").toLowerCase() === value;
   if (kind === "phone") {
     const digits = text.replace(/^tel:/i, "").replace(/\D/g, "");
     return value.replace(/\D/g, "") === digits;

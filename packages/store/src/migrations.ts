@@ -6,7 +6,11 @@
  * Every table carries `tenant_id` and `owner_id`. Rows that belong to a person also carry
  * `origin_person_id`, the person they were first recorded for, so a merge can be split again.
  */
-export const MIGRATIONS: readonly { version: number; name: string; sql: string }[] = [
+export const MIGRATIONS: readonly {
+  version: number;
+  name: string;
+  sql: string;
+}[] = [
   {
     version: 1,
     name: "people",

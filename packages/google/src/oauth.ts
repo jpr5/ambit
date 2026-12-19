@@ -55,7 +55,10 @@ export class GoogleAuthError extends Error {
 function base64url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 function randomToken(bytes = 32): string {
@@ -63,7 +66,10 @@ function randomToken(bytes = 32): string {
 }
 
 async function challengeFor(verifier: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(verifier),
+  );
   return base64url(new Uint8Array(digest));
 }
 
@@ -73,29 +79,45 @@ function emailFromIdToken(idToken: unknown): string | null {
   const payload = idToken.split(".")[1];
   if (!payload) return null;
   try {
-    const json = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/")));
+    const json = JSON.parse(
+      atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
+    );
     return typeof json.email === "string" ? json.email.toLowerCase() : null;
   } catch {
     return null;
   }
 }
 
-async function tokenRequest(endpoints: GoogleEndpoints, body: Record<string, string>, now: number): Promise<Tokens> {
+async function tokenRequest(
+  endpoints: GoogleEndpoints,
+  body: Record<string, string>,
+  now: number,
+): Promise<Tokens> {
   const response = await fetch(endpoints.token, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(body),
   });
-  const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = (await response.json().catch(() => ({}))) as Record<
+    string,
+    unknown
+  >;
   if (!response.ok) {
     const code = typeof json.error === "string" ? json.error : null;
-    const description = typeof json.error_description === "string" ? `: ${json.error_description}` : "";
-    throw new GoogleAuthError(`Google refused the sign-in (${code ?? response.status})${description}`, code);
+    const description =
+      typeof json.error_description === "string"
+        ? `: ${json.error_description}`
+        : "";
+    throw new GoogleAuthError(
+      `Google refused the sign-in (${code ?? response.status})${description}`,
+      code,
+    );
   }
   return {
     accessToken: String(json.access_token),
     expiresAt: now + Number(json.expires_in ?? 3600) * 1000,
-    refreshToken: typeof json.refresh_token === "string" ? json.refresh_token : null,
+    refreshToken:
+      typeof json.refresh_token === "string" ? json.refresh_token : null,
     email: emailFromIdToken(json.id_token),
     scopes: typeof json.scope === "string" ? json.scope.split(" ") : [],
   };
@@ -146,18 +168,29 @@ export async function startSignIn(
     port: 0,
     fetch: async (request) => {
       const url = new URL(request.url);
-      if (url.pathname !== "/" || done) return new Response("Not found", { status: 404 });
+      if (url.pathname !== "/" || done)
+        return new Response("Not found", { status: 404 });
       if (url.searchParams.get("state") !== state) {
-        return new Response(PAGE("Sign-in not recognised", "This answer was not for Ambit's sign-in."), {
-          status: 400,
-          headers: { "content-type": "text/html; charset=utf-8" },
-        });
+        return new Response(
+          PAGE(
+            "Sign-in not recognised",
+            "This answer was not for Ambit's sign-in.",
+          ),
+          {
+            status: 400,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          },
+        );
       }
       done = true;
       const error = url.searchParams.get("error");
       const code = url.searchParams.get("code");
       try {
-        if (error || !code) throw new GoogleAuthError(`Google sign-in did not finish (${error ?? "no code"})`, error);
+        if (error || !code)
+          throw new GoogleAuthError(
+            `Google sign-in did not finish (${error ?? "no code"})`,
+            error,
+          );
         const result = await tokenRequest(
           endpoints,
           {
@@ -171,15 +204,27 @@ export async function startSignIn(
           now(),
         );
         settle.resolve(result);
-        return new Response(PAGE("Ambit is connected", "You can close this tab and go back to Ambit."), {
-          headers: { "content-type": "text/html; charset=utf-8" },
-        });
+        return new Response(
+          PAGE(
+            "Ambit is connected",
+            "You can close this tab and go back to Ambit.",
+          ),
+          {
+            headers: { "content-type": "text/html; charset=utf-8" },
+          },
+        );
       } catch (e) {
         settle.reject(e instanceof Error ? e : new Error(String(e)));
-        return new Response(PAGE("Ambit is not connected", "Go back to Ambit to see what happened."), {
-          status: 400,
-          headers: { "content-type": "text/html; charset=utf-8" },
-        });
+        return new Response(
+          PAGE(
+            "Ambit is not connected",
+            "Go back to Ambit to see what happened.",
+          ),
+          {
+            status: 400,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          },
+        );
       } finally {
         // Let this page reach the browser before the server goes.
         setTimeout(() => stop(false), 0);
@@ -187,12 +232,17 @@ export async function startSignIn(
     },
   });
   const redirectUri = `http://127.0.0.1:${server.port}/`;
-  const timer = setTimeout(() => {
-    if (done) return;
-    done = true;
-    settle.reject(new GoogleAuthError("Gave up waiting for Google sign-in", "timeout"));
-    stop();
-  }, options.timeoutMs ?? 5 * 60_000);
+  const timer = setTimeout(
+    () => {
+      if (done) return;
+      done = true;
+      settle.reject(
+        new GoogleAuthError("Gave up waiting for Google sign-in", "timeout"),
+      );
+      stop();
+    },
+    options.timeoutMs ?? 5 * 60_000,
+  );
   const stop = (force = true) => {
     clearTimeout(timer);
     server.stop(force);
@@ -244,7 +294,10 @@ export function refreshAccessToken(
 }
 
 /** Tell Google to forget Ambit's access. Best effort: a token already gone is fine. */
-export async function revokeToken(token: string, endpoints: GoogleEndpoints = GOOGLE_ENDPOINTS): Promise<void> {
+export async function revokeToken(
+  token: string,
+  endpoints: GoogleEndpoints = GOOGLE_ENDPOINTS,
+): Promise<void> {
   await fetch(endpoints.revoke, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },

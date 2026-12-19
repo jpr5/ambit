@@ -30,7 +30,10 @@ describe("scoreRelationship", () => {
 
   test("regular two-way contact this month scores high, and says why", () => {
     const result = scoreRelationship(
-      [...thread(24, 7), { at: daysAgo(3), kind: "meeting", direction: "both" }],
+      [
+        ...thread(24, 7),
+        { at: daysAgo(3), kind: "meeting", direction: "both" },
+      ],
       NOW,
     );
     expect(result.score).toBeGreaterThanOrEqual(80);
@@ -47,7 +50,10 @@ describe("scoreRelationship", () => {
   });
 
   test("mail that only goes one way scores lower than a conversation", () => {
-    const oneWay = thread(20, 7).map((i) => ({ ...i, direction: "received" as const }));
+    const oneWay = thread(20, 7).map((i) => ({
+      ...i,
+      direction: "received" as const,
+    }));
     const both = scoreRelationship(thread(20, 7), NOW);
     const onlyTheirs = scoreRelationship(oneWay, NOW);
     expect(onlyTheirs.parts.twoWay).toBe(0);
@@ -55,13 +61,22 @@ describe("scoreRelationship", () => {
   });
 
   test("a meeting counts for more than an email", () => {
-    const email = scoreRelationship([{ at: daysAgo(10), kind: "email", direction: "sent" }], NOW);
-    const meeting = scoreRelationship([{ at: daysAgo(10), kind: "meeting", direction: "both" }], NOW);
+    const email = scoreRelationship(
+      [{ at: daysAgo(10), kind: "email", direction: "sent" }],
+      NOW,
+    );
+    const meeting = scoreRelationship(
+      [{ at: daysAgo(10), kind: "meeting", direction: "both" }],
+      NOW,
+    );
     expect(meeting.parts.frequency).toBeGreaterThan(email.parts.frequency);
   });
 
   test("a meeting next week has not happened yet", () => {
-    const result = scoreRelationship([{ at: NOW + 7 * DAY, kind: "meeting", direction: "both" }], NOW);
+    const result = scoreRelationship(
+      [{ at: NOW + 7 * DAY, kind: "meeting", direction: "both" }],
+      NOW,
+    );
     expect(result.score).toBe(0);
     expect(result.lastContact).toBeNull();
   });
@@ -84,7 +99,11 @@ describe("scoreRelationship", () => {
 describe("coolingOff", () => {
   test("weekly contact that stopped two months ago is going cold, and says why", () => {
     const cooling = coolingOff(thread(10, 7, 60), NOW);
-    expect(cooling).toEqual({ usualGapDays: 7, quietDays: 60, lastContact: daysAgo(60) });
+    expect(cooling).toEqual({
+      usualGapDays: 7,
+      quietDays: 60,
+      lastContact: daysAgo(60),
+    });
     expect(cooling && explainCooling(cooling)).toBe(
       "You were usually in touch every 7 days; it has been 60 days since 2026-10-19.",
     );

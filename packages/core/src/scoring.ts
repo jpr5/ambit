@@ -48,10 +48,16 @@ export type RelationshipScore = {
   /** The most recent interaction that has happened, or null. */
   lastContact: number | null;
   /** Counts within the window, for the explanation. */
-  window: { days: number; emailsSent: number; emailsReceived: number; meetings: number };
+  window: {
+    days: number;
+    emailsSent: number;
+    emailsReceived: number;
+    meetings: number;
+  };
 };
 
-const round = (value: number, places = 3) => Math.round(value * 10 ** places) / 10 ** places;
+const round = (value: number, places = 3) =>
+  Math.round(value * 10 ** places) / 10 ** places;
 
 /** Score one relationship as of `now`. */
 export function scoreRelationship(
@@ -62,9 +68,12 @@ export function scoreRelationship(
   const past = interactions.filter((i) => i.at <= now);
   // A loop, not Math.max(...): years of mail can be more arguments than the stack allows.
   let lastContact: number | null = null;
-  for (const i of past) if (lastContact === null || i.at > lastContact) lastContact = i.at;
+  for (const i of past)
+    if (lastContact === null || i.at > lastContact) lastContact = i.at;
   const recency =
-    lastContact === null ? 0 : 0.5 ** ((now - lastContact) / DAY / settings.recencyHalfLifeDays);
+    lastContact === null
+      ? 0
+      : 0.5 ** ((now - lastContact) / DAY / settings.recencyHalfLifeDays);
 
   const windowStart = now - settings.windowDays * DAY;
   const inWindow = past.filter((i) => i.at >= windowStart);
@@ -87,7 +96,10 @@ export function scoreRelationship(
 
   const outward = emailsSent + meetings;
   const inward = emailsReceived + meetings;
-  const twoWay = Math.max(outward, inward) === 0 ? 0 : Math.min(outward, inward) / Math.max(outward, inward);
+  const twoWay =
+    Math.max(outward, inward) === 0
+      ? 0
+      : Math.min(outward, inward) / Math.max(outward, inward);
 
   const { weights } = settings;
   const total = weights.recency + weights.frequency + weights.twoWay;
@@ -95,19 +107,27 @@ export function scoreRelationship(
     total <= 0
       ? 0
       : Math.round(
-          (100 * (weights.recency * recency + weights.frequency * frequency + weights.twoWay * twoWay)) /
+          (100 *
+            (weights.recency * recency +
+              weights.frequency * frequency +
+              weights.twoWay * twoWay)) /
             total,
         );
 
   return {
     score,
-    parts: { recency: round(recency), frequency: round(frequency), twoWay: round(twoWay) },
+    parts: {
+      recency: round(recency),
+      frequency: round(frequency),
+      twoWay: round(twoWay),
+    },
     lastContact,
     window: { days: settings.windowDays, emailsSent, emailsReceived, meetings },
   };
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
 
 /** A UTC calendar date, YYYY-MM-DD. Hosts show it in the person's own time zone and words. */
 function isoDate(ms: number): string {
@@ -127,7 +147,10 @@ export function explainScore(result: RelationshipScore): string {
       `${plural(emails, "email", "emails")} (you wrote ${emailsSent}, they wrote ${emailsReceived})`,
     );
   }
-  const activity = counts.length > 0 ? `${counts.join(" and ")} in ${period}` : `Nothing in ${period}`;
+  const activity =
+    counts.length > 0
+      ? `${counts.join(" and ")} in ${period}`
+      : `Nothing in ${period}`;
   return `${activity}; last in touch ${isoDate(result.lastContact)}.`;
 }
 
@@ -181,9 +204,16 @@ export function coolingOff(
       : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
   const lastContact = times.at(-1) ?? now;
   const quietDays = (now - lastContact) / DAY;
-  const threshold = Math.max(settings.minQuietDays, settings.gapFactor * usualGapDays);
+  const threshold = Math.max(
+    settings.minQuietDays,
+    settings.gapFactor * usualGapDays,
+  );
   if (quietDays < threshold) return null;
-  return { usualGapDays: round(usualGapDays, 1), quietDays: Math.floor(quietDays), lastContact };
+  return {
+    usualGapDays: round(usualGapDays, 1),
+    quietDays: Math.floor(quietDays),
+    lastContact,
+  };
 }
 
 /** One sentence saying why a relationship looks like it is going cold. */

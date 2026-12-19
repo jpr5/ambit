@@ -7,7 +7,12 @@
  *
  * vCard 2.1's quoted-printable encoding is not supported: exports from current apps use 3.0 or 4.0.
  */
-import { type ContactRecord, emptyContact, type FactKind, normalizeLinkedInUrl } from "@ambit/core";
+import {
+  type ContactRecord,
+  emptyContact,
+  type FactKind,
+  normalizeLinkedInUrl,
+} from "@ambit/core";
 
 export type VCardImport = {
   records: ContactRecord[];
@@ -77,7 +82,10 @@ function parseLine(line: string): Property | null {
     }
   }
   if (colon <= 0) return null;
-  const [head = "", ...paramTexts] = splitOutsideQuotes(line.slice(0, colon), ";");
+  const [head = "", ...paramTexts] = splitOutsideQuotes(
+    line.slice(0, colon),
+    ";",
+  );
   const dot = head.indexOf(".");
   const group = dot === -1 ? null : head.slice(0, dot).toLowerCase();
   const name = (dot === -1 ? head : head.slice(dot + 1)).toUpperCase();
@@ -85,9 +93,13 @@ function parseLine(line: string): Property | null {
   for (const paramText of paramTexts) {
     const equals = paramText.indexOf("=");
     // vCard 2.1-style bare parameters ("WORK") are types.
-    const key = (equals === -1 ? "TYPE" : paramText.slice(0, equals)).toUpperCase();
+    const key = (
+      equals === -1 ? "TYPE" : paramText.slice(0, equals)
+    ).toUpperCase();
     const raw = equals === -1 ? paramText : paramText.slice(equals + 1);
-    const values = splitOutsideQuotes(raw, ",").map((v) => v.replace(/^"|"$/g, "").toLowerCase());
+    const values = splitOutsideQuotes(raw, ",").map((v) =>
+      v.replace(/^"|"$/g, "").toLowerCase(),
+    );
     params.set(key, [...(params.get(key) ?? []), ...values]);
   }
   return { group, name, params, value: line.slice(colon + 1) };
@@ -109,14 +121,17 @@ function appleLabel(raw: string): string {
 }
 
 function stripScheme(value: string, scheme: string): string {
-  return value.toLowerCase().startsWith(`${scheme}:`) ? value.slice(scheme.length + 1) : value;
+  return value.toLowerCase().startsWith(`${scheme}:`)
+    ? value.slice(scheme.length + 1)
+    : value;
 }
 
 function toRecord(cardNumber: number, properties: Property[]): ContactRecord {
   const record = emptyContact(`card ${cardNumber}`);
   const labels = new Map<string, string>();
   for (const p of properties) {
-    if (p.group && p.name === "X-ABLABEL") labels.set(p.group, appleLabel(unescapeValue(p.value)));
+    if (p.group && p.name === "X-ABLABEL")
+      labels.set(p.group, appleLabel(unescapeValue(p.value)));
   }
   const organizations: string[] = [];
   const titles: string[] = [];
@@ -133,7 +148,10 @@ function toRecord(cardNumber: number, properties: Property[]): ContactRecord {
         record.displayName ??= unescapeValue(value).trim() || null;
         break;
       case "N": {
-        const [family = "", given = "", additional = ""] = splitEscaped(value, ";");
+        const [family = "", given = "", additional = ""] = splitEscaped(
+          value,
+          ";",
+        );
         const joined = [given, additional, family]
           .map((part) => part.trim())
           .filter(Boolean)
@@ -156,7 +174,8 @@ function toRecord(cardNumber: number, properties: Property[]): ContactRecord {
       case "URL":
       case "X-SOCIALPROFILE": {
         const url = unescapeValue(value).trim();
-        if (!record.linkedinUrl && normalizeLinkedInUrl(url)) record.linkedinUrl = url;
+        if (!record.linkedinUrl && normalizeLinkedInUrl(url))
+          record.linkedinUrl = url;
         break;
       }
       case "BDAY":
@@ -168,7 +187,10 @@ function toRecord(cardNumber: number, properties: Property[]): ContactRecord {
         break;
       case "RELATED": {
         const relation = p.params.get("TYPE")?.[0] ?? "related";
-        fact("family", `${relation}: ${stripScheme(unescapeValue(value), "text")}`);
+        fact(
+          "family",
+          `${relation}: ${stripScheme(unescapeValue(value), "text")}`,
+        );
         break;
       }
       case "X-ABRELATEDNAMES": {
@@ -178,8 +200,14 @@ function toRecord(cardNumber: number, properties: Property[]): ContactRecord {
       }
       case "ADR": {
         if (location) break;
-        const [, , , locality = "", region = "", , country = ""] = splitEscaped(value, ";");
-        const place = [locality, region, country].map((x) => x.trim()).filter(Boolean).join(", ");
+        const [, , , locality = "", region = "", , country = ""] = splitEscaped(
+          value,
+          ";",
+        );
+        const place = [locality, region, country]
+          .map((x) => x.trim())
+          .filter(Boolean)
+          .join(", ");
         location = place || null;
         break;
       }
@@ -229,10 +257,15 @@ export function parseVCards(text: string): VCardImport {
     if (!card || depth !== 1) continue;
     const property = parseLine(line);
     if (property) card.push(property);
-    else warnings.push(`card ${cardNumber}: skipped a line that is not a vCard property`);
+    else
+      warnings.push(
+        `card ${cardNumber}: skipped a line that is not a vCard property`,
+      );
   }
   if (card) {
-    warnings.push(`card ${cardNumber}: the file ended before END:VCARD; read what was there`);
+    warnings.push(
+      `card ${cardNumber}: the file ended before END:VCARD; read what was there`,
+    );
     records.push(toRecord(cardNumber, card));
   }
   return { records, warnings };

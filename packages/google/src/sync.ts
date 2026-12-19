@@ -38,7 +38,12 @@ export type GoogleSyncState = {
      * matched to someone your own mail already added. It keeps the next page, how far back it goes,
      * and where history picks up after.
      */
-    full: { phase: "sent" | "all"; pageToken: string | null; cutoff: number; startHistoryId: string } | null;
+    full: {
+      phase: "sent" | "all";
+      pageToken: string | null;
+      cutoff: number;
+      startHistoryId: string;
+    } | null;
   };
   calendar?: { since: number };
 };
@@ -76,7 +81,10 @@ export function mailFromGmail(message: GmailMessage): MailHeaders {
   const headers: Record<string, string> = {};
   for (const { name, value } of message.payload?.headers ?? []) {
     const key = name.toLowerCase();
-    headers[key] = headers[key] !== undefined && ["to", "cc"].includes(key) ? `${headers[key]}, ${value}` : value;
+    headers[key] =
+      headers[key] !== undefined && ["to", "cc"].includes(key)
+        ? `${headers[key]}, ${value}`
+        : value;
   }
   return {
     id: message.id,
@@ -125,15 +133,22 @@ export function eventFromGoogle(event: GoogleEvent): CalendarEvent {
   };
 }
 
-async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await fn(items[i] as T);
-    }
-  });
+  const workers = Array.from(
+    { length: Math.min(limit, items.length) },
+    async () => {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await fn(items[i] as T);
+      }
+    },
+  );
   await Promise.all(workers);
   return results;
 }
@@ -157,15 +172,34 @@ export async function syncGoogle(
   const concurrency = options.concurrency ?? 8;
   const lookback = (options.lookbackDays ?? 365) * DAY;
   let budget = options.maxMessages ?? Number.POSITIVE_INFINITY;
-  const state: GoogleSyncState = structuredClone(connection.state as GoogleSyncState);
+  const state: GoogleSyncState = structuredClone(
+    connection.state as GoogleSyncState,
+  );
   const report: SyncReport = {
-    mail: { messages: 0, skipped: 0, added: 0, newPeople: 0, unknownSkipped: 0 },
-    meetings: { events: 0, skipped: 0, added: 0, newPeople: 0, unknownSkipped: 0 },
+    mail: {
+      messages: 0,
+      skipped: 0,
+      added: 0,
+      newPeople: 0,
+      unknownSkipped: 0,
+    },
+    meetings: {
+      events: 0,
+      skipped: 0,
+      added: 0,
+      newPeople: 0,
+      unknownSkipped: 0,
+    },
     complete: true,
   };
-  const save = () => store.updateConnection(scope, connection.id, { state: state as Record<string, unknown> });
+  const save = () =>
+    store.updateConnection(scope, connection.id, {
+      state: state as Record<string, unknown>,
+    });
 
-  const profile = await api.get<{ emailAddress: string; historyId: string }>(`${endpoints.gmail}/users/me/profile`);
+  const profile = await api.get<{ emailAddress: string; historyId: string }>(
+    `${endpoints.gmail}/users/me/profile`,
+  );
   const me = new Set([connection.account, profile.emailAddress.toLowerCase()]);
 
   const record = async (messages: GmailMessage[]) => {
@@ -176,15 +210,21 @@ export async function syncGoogle(
       else found.push(result);
     }
     report.mail.messages += messages.length;
-    addReports(report.mail, await store.recordInteractions(scope, connection.sourceId, found));
+    addReports(
+      report.mail,
+      await store.recordInteractions(scope, connection.sourceId, found),
+    );
   };
   const fetchAll = (ids: string[]) =>
     mapLimit(ids, concurrency, async (id) => {
       try {
-        return await api.get<GmailMessage>(`${endpoints.gmail}/users/me/messages/${encodeURIComponent(id)}`, {
-          format: "metadata",
-          metadataHeaders: METADATA_HEADERS,
-        });
+        return await api.get<GmailMessage>(
+          `${endpoints.gmail}/users/me/messages/${encodeURIComponent(id)}`,
+          {
+            format: "metadata",
+            metadataHeaders: METADATA_HEADERS,
+          },
+        );
       } catch (e) {
         // Deleted between the list and the fetch.
         if (e instanceof GoogleApiError && e.status === 404) return null;
@@ -194,22 +234,29 @@ export async function syncGoogle(
 
   // Calendar first, since meetings add people: from where the last sync stopped (a day of overlap)
   // through the next two weeks. Future meetings are read fresh each time: they move and get cancelled.
-  const since = state.calendar ? Math.min(state.calendar.since, now) - DAY : now - lookback;
+  const since = state.calendar
+    ? Math.min(state.calendar.since, now) - DAY
+    : now - lookback;
   const until = now + (options.aheadDays ?? 14) * DAY;
-  await store.forgetInteractionsAfter(scope, connection.sourceId, "meeting", now);
+  await store.forgetInteractionsAfter(
+    scope,
+    connection.sourceId,
+    "meeting",
+    now,
+  );
   let pageToken: string | undefined;
   do {
-    const page = await api.get<{ items?: GoogleEvent[]; nextPageToken?: string }>(
-      `${endpoints.calendar}/calendars/primary/events`,
-      {
-        singleEvents: "true",
-        orderBy: "startTime",
-        timeMin: new Date(since).toISOString(),
-        timeMax: new Date(until).toISOString(),
-        maxResults: "250",
-        pageToken,
-      },
-    );
+    const page = await api.get<{
+      items?: GoogleEvent[];
+      nextPageToken?: string;
+    }>(`${endpoints.calendar}/calendars/primary/events`, {
+      singleEvents: "true",
+      orderBy: "startTime",
+      timeMin: new Date(since).toISOString(),
+      timeMax: new Date(until).toISOString(),
+      maxResults: "250",
+      pageToken,
+    });
     const found: FoundInteraction[] = [];
     for (const event of page.items ?? []) {
       report.meetings.events++;
@@ -217,7 +264,10 @@ export async function syncGoogle(
       if ("skipped" in result) report.meetings.skipped++;
       else found.push(result);
     }
-    addReports(report.meetings, await store.recordInteractions(scope, connection.sourceId, found));
+    addReports(
+      report.meetings,
+      await store.recordInteractions(scope, connection.sourceId, found),
+    );
     pageToken = page.nextPageToken;
   } while (pageToken);
   state.calendar = { since: now };
@@ -240,7 +290,13 @@ export async function syncGoogle(
           historyTypes: "messageAdded",
           pageToken,
         });
-        const ids = [...new Set((page.history ?? []).flatMap((h) => (h.messagesAdded ?? []).map((m) => m.message.id)))];
+        const ids = [
+          ...new Set(
+            (page.history ?? []).flatMap((h) =>
+              (h.messagesAdded ?? []).map((m) => m.message.id),
+            ),
+          ),
+        ];
         await record(await fetchAll(ids));
         latest = page.historyId;
         pageToken = page.nextPageToken;
@@ -269,24 +325,30 @@ export async function syncGoogle(
         report.complete = false;
         break;
       }
-      const page = await api.get<{ messages?: { id: string }[]; nextPageToken?: string }>(
-        `${endpoints.gmail}/users/me/messages`,
-        {
-          maxResults: String(Math.min(100, budget)),
-          pageToken: full.pageToken ?? undefined,
-          labelIds: full.phase === "sent" ? "SENT" : undefined,
-        },
-      );
+      const page = await api.get<{
+        messages?: { id: string }[];
+        nextPageToken?: string;
+      }>(`${endpoints.gmail}/users/me/messages`, {
+        maxResults: String(Math.min(100, budget)),
+        pageToken: full.pageToken ?? undefined,
+        labelIds: full.phase === "sent" ? "SENT" : undefined,
+      });
       const ids = (page.messages ?? []).map((m) => m.id);
       // Mail the sent pass already recorded is not fetched twice.
-      const known = full.phase === "all" ? await store.recordedExternalIds(scope, connection.sourceId, ids) : new Set();
+      const known =
+        full.phase === "all"
+          ? await store.recordedExternalIds(scope, connection.sourceId, ids)
+          : new Set();
       const messages = await fetchAll(ids.filter((id) => !known.has(id)));
-      const inWindow = messages.filter((m) => Number(m.internalDate ?? 0) >= full.cutoff);
+      const inWindow = messages.filter(
+        (m) => Number(m.internalDate ?? 0) >= full.cutoff,
+      );
       await record(inWindow);
       budget -= messages.length;
       say(`Mail: read ${report.mail.messages} messages`);
       // The list runs newest first: a page with nothing inside the window is the end of it.
-      const finished = !page.nextPageToken || (messages.length > 0 && inWindow.length === 0);
+      const finished =
+        !page.nextPageToken || (messages.length > 0 && inWindow.length === 0);
       if (finished && full.phase === "sent") {
         full.phase = "all";
         full.pageToken = null;
