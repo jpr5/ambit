@@ -1,0 +1,97 @@
+From 1884900000000000001@xxx Wed Dec 09 18:00:00 +0000 2026
+X-GM-THRID: 1884900000000000000
+X-Gmail-Labels: Inbox,Opened,Category Personal
+Delivered-To: me@example.com
+Received: by 2002:a05:7000:1:b0:1 with SMTP id x; Wed, 9 Dec 2026 10:00:00 -0800 (PST)
+MIME-Version: 1.0
+Date: Wed, 9 Dec 2026 10:00:00 -0800
+Message-ID: <reply-1@example.net>
+Subject: Re: Lunch next week?
+From: Robin Hale <robin@example.net>
+To: Me Person <me@example.com>
+Content-Type: text/plain; charset="UTF-8"
+
+Thursday works. This body is never read.
+>From the archive: an escaped line.
+
+From 1884900000000000000@xxx Tue Dec 08 17:00:00 +0000 2026
+X-GM-THRID: 1884900000000000000
+X-Gmail-Labels: Sent,Opened
+MIME-Version: 1.0
+Date: Tue, 8 Dec 2026 09:00:00 -0800
+Message-ID: <lunch-1@example.com>
+Subject: Lunch next week?
+From: Me Person <me@example.com>
+To: Robin Hale <robin@example.net>
+Cc: Privacy <privacy@example.com>
+Content-Type: text/plain; charset="UTF-8"
+
+Are you free?
+
+From 1884900000000000002@xxx Thu Dec 10 18:00:00 +0000 2026
+X-GM-THRID: 1884900000000000002
+X-Gmail-Labels: Sent
+MIME-Version: 1.0
+Date: Thu, 10 Dec 2026 10:00:00 -0800
+Message-ID: <intro-1@example.com>
+Subject: =?UTF-8?Q?Intro_=E2=80=94_Ana_and_Robin?=
+From: Me Person <me@example.com>
+To: =?UTF-8?Q?Ana_Lim=C3=A1?= <ana@example.org>,
+ Robin Hale <robin@example.net>
+Content-Type: text/plain; charset="UTF-8"
+
+Meet each other.
+
+From 1884900000000000003@xxx Fri Dec 11 18:00:00 +0000 2026
+X-GM-THRID: 1884900000000000003
+X-Gmail-Labels: Inbox
+Delivered-To: me@example.com
+MIME-Version: 1.0
+Date: Fri, 11 Dec 2026 10:00:00 -0800
+Message-ID: <cold-1@example.org>
+Subject: Quick question
+From: Stranger Danger <stranger@example.org>
+To: me@example.com
+Content-Type: text/plain; charset="UTF-8"
+
+Hello.
+
+From 1884900000000000004@xxx Sat Dec 12 18:00:00 +0000 2026
+X-GM-THRID: 1884900000000000004
+X-Gmail-Labels: Inbox,Category Updates
+Delivered-To: me@example.com
+MIME-Version: 1.0
+Date: Sat, 12 Dec 2026 10:00:00 -0800
+Message-ID: <news-1@example.net>
+Subject: This week's news
+From: Weekly News <news@example.net>
+To: me@example.com
+List-Unsubscribe: <mailto:unsubscribe@example.net>
+Content-Type: text/plain; charset="UTF-8"
+
+News.
+
+From 1884900000000000005@xxx Sun Jun 01 18:00:00 +0000 2025
+X-GM-THRID: 1884900000000000005
+X-Gmail-Labels: Sent
+MIME-Version: 1.0
+Date: Sun, 1 Jun 2025 10:00:00 -0700
+Message-ID: <old-1@example.com>
+Subject: Long ago
+From: Me Person <me@example.com>
+To: Old Friend <old.friend@example.org>
+Content-Type: text/plain; charset="UTF-8"
+
+Older than a year.
+
+From 1884900000000000006@xxx Mon Dec 14 18:00:00 +0000 2026
+X-GM-THRID: 1884900000000000006
+X-Gmail-Labels: Chat
+MIME-Version: 1.0
+Date: Mon, 14 Dec 2026 10:00:00 -0800
+From: Robin Hale <robin@example.net>
+To: me@example.com
+Content-Type: text/plain; charset="UTF-8"
+
+A chat line.
+

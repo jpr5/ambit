@@ -14,6 +14,8 @@ lives in one SQLite file you own.
   sends after December 20, 2026), and Google Contacts and Outlook CSV. Ambit recognises the format.
 - **Match** the same person across sources, and say why: same email, same LinkedIn profile, same name
   at the same company. Merges can be split again. [How matching works](docs/matching.md).
+- **Import a Google Takeout export** of your mail and calendar: a year of headers and meetings,
+  with no app to register.
 - **Learn from mail and calendar** with no setup through Claude's Gmail, Google Calendar and
   Microsoft 365 connectors, or with Ambit's own background sync of Gmail and Google Calendar, or
   Microsoft 365 and Outlook.com: who you write to, who

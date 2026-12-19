@@ -4,13 +4,14 @@
  * Output for people goes to stdout; problems go to stderr with a non-zero exit. `ambit mcp` speaks
  * only the protocol on stdout.
  */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { parseArgs } from "node:util";
 import {
   connectGoogle,
   connectMicrosoft,
   disconnectAccount,
+  importTakeout,
   SignInError,
   keychainSecrets,
   type OAuthClient,
@@ -50,6 +51,9 @@ Usage: ambit <command> [options]
 Commands:
   import <file>...             Import contact files: vCard (.vcf), LinkedIn's Connections.csv,
                                Google Contacts CSV or Outlook CSV. The format is recognised.
+                               An unzipped Google Takeout folder (or its .mbox and .ics files)
+                               brings in a year of mail headers and meetings; --account names
+                               your address if Ambit cannot tell.
   people [query]               List everyone, or search by name, email, phone, profile or company.
   person <id or name>          Everything about one person, and where each detail came from.
   at <company>                 People who work or worked at a company.
@@ -262,7 +266,9 @@ function connectionLine(c: Connection): string {
   const how =
     c.provider === "claude"
       ? "read through your AI client's connectors"
-      : c.provider;
+      : c.provider === "takeout"
+        ? "imported from a Google Takeout export"
+        : c.provider;
   return `${c.account} (${how}): ${c.status}, ${when}${c.lastError ? `. ${c.lastError}` : ""}`;
 }
 
@@ -287,6 +293,7 @@ export async function run(
       out: { type: "string" },
       "client-file": { type: "string" },
       "client-id": { type: "string" },
+      account: { type: "string" },
       tenant: { type: "string" },
       forget: { type: "boolean", default: false },
       "no-sync": { type: "boolean", default: false },
@@ -340,6 +347,36 @@ export async function run(
         if (args.length === 0)
           throw new UsageError("Name at least one file to import.");
         for (const file of args) {
+          if (/\.zip$/i.test(file))
+            throw new UsageError(
+              `${file} is a zip: unzip it first (double-click it), then: ambit import <the Takeout folder>`,
+            );
+          const isFolder = (() => {
+            try {
+              return statSync(file).isDirectory();
+            } catch {
+              return false;
+            }
+          })();
+          if (isFolder || /\.(mbox|ics)$/i.test(file)) {
+            const report = await importTakeout(store, scope, file, {
+              ...(values.account ? { account: values.account } : {}),
+              onProgress: (n) =>
+                process.stderr.write(`  read ${n.toLocaleString()} messages\n`),
+            });
+            print(
+              `${file} (Google Takeout, ${report.account}): ${report.messages.toLocaleString()} messages and ${report.events.toLocaleString()} calendar events read; ${report.added.toLocaleString()} new interactions, ${report.newPeople.toLocaleString()} people added.`,
+            );
+            if (report.unknownSkipped > 0)
+              print(
+                `  ${report.unknownSkipped.toLocaleString()} from people not in your network were left out: mail you received does not add people.`,
+              );
+            const left = Object.entries(report.skipped)
+              .sort((a, b) => b[1] - a[1])
+              .map(([why, n]) => `${n.toLocaleString()} ${why}`);
+            if (left.length > 0) print(`  Left out: ${left.join(", ")}.`);
+            continue;
+          }
           const handle = Bun.file(file);
           if (!(await handle.exists()))
             throw new UsageError(`No file at ${file}`);

@@ -29,6 +29,22 @@ What to know:
   use Ambit's own sync, below.
 - Ambit registers no app and holds no sign-in token for this.
 
+## From a Google Takeout export
+
+No app and no sign-in: download your mail and calendar from Google and import the folder.
+
+1. At takeout.google.com, **Deselect all**, then tick **Mail** and **Calendar**, and create the
+   export as a .zip. Google emails a link when it is ready, sometimes hours later.
+2. Unzip it, and run `ambit import ~/Downloads/Takeout` (the folder that holds `Mail` and
+   `Calendar`).
+
+Ambit reads only the headers in the mbox, never a body, and takes the last year of mail and the
+next 60 days of meetings, by the rules below. Every occurrence of a repeating meeting counts, less
+skipped and cancelled ones. Calendars you were not on (a teammate's shared calendar, holidays) are
+left out. Your address comes from the primary calendar's file name or the mail itself; `--account`
+names it otherwise. Importing a newer export later adds only what is new. The export holds your
+whole mailbox, so delete it once it is imported.
+
 ## Ambit's own sync
 
 Ambit can also read your mail and calendar itself, in the background, from your computer straight

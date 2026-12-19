@@ -66,3 +66,14 @@ export {
   syncMicrosoft,
 } from "./microsoft/sync";
 export { disconnectAccount, syncAccount } from "./accounts";
+export {
+  eventFromIcs,
+  eventsFromIcs,
+  gmailLabels,
+  importTakeout,
+  mailFromMbox,
+  TAKEOUT,
+  type TakeoutOptions,
+  type TakeoutReport,
+  takeoutFiles,
+} from "./takeout";

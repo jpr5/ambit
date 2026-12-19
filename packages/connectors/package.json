@@ -10,6 +10,8 @@
   "dependencies": {
     "@ambit/core": "workspace:*",
     "@ambit/store": "workspace:*",
+    "mbox-reader": "^1.2.1",
+    "node-ical": "^0.27.7",
     "oauth4webapi": "^3.8.9"
   },
   "scripts": {
