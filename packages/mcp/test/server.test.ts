@@ -489,6 +489,54 @@ describe("mail and calendar read through the client's own connectors", () => {
     expect(bad.isError).toBe(true);
   });
 
+  test("someone mailed without a name gets one guessed from their address, until a real one arrives", async () => {
+    const env = await connect([]);
+    const now = Date.now();
+    await env.call("record_mail_and_meetings", {
+      account: "me@example.com",
+      messages: [
+        {
+          id: "m1",
+          date: iso(now - 2 * DAY),
+          from: "me@example.com",
+          to: "robin.hale@example.net",
+          labels: ["SENT"],
+        },
+      ],
+    });
+    const guessed = await env.call("strongest_relationships");
+    expect(guessed.content[0]?.text).toContain(
+      "Robin Hale (name guessed from address)",
+    );
+    expect(guessed.structuredContent).toMatchObject({
+      people: [
+        {
+          name: null,
+          guessedName: "Robin Hale",
+          email: "robin.hale@example.net",
+        },
+      ],
+    });
+    expect(
+      (await env.call("search_people", { query: "Robin" })).content[0]?.text,
+    ).toContain("Robin Hale");
+
+    await env.call("record_mail_and_meetings", {
+      account: "me@example.com",
+      messages: [
+        {
+          id: "m2",
+          date: iso(now - DAY),
+          from: "Robin Hale-Moreau <robin.hale@example.net>",
+          to: "me@example.com",
+        },
+      ],
+    });
+    const named = await env.call("strongest_relationships");
+    expect(named.content[0]?.text).toContain("Robin Hale-Moreau");
+    expect(named.content[0]?.text).not.toContain("guessed");
+  });
+
   test("coverage says what is read and what to read next, and the catch-up prompt says how", async () => {
     const env = await connect([]);
     expect((await env.call("mail_coverage")).content[0]?.text).toStartWith(

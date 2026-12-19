@@ -9,6 +9,7 @@ import {
   type FactKind,
   type MatchReason,
   type Scope,
+  shownName,
 } from "@ambit/core";
 import type {
   AmbitStore,
@@ -99,10 +100,48 @@ function limit(value: unknown, fallback: number): number {
   return value;
 }
 
+/** A person's name for the model to read; a name guessed from their address says so. */
+function nameText(
+  name: string | null,
+  email: string | null | undefined,
+  fallback = "(no name)",
+): string {
+  const shown = shownName(name, email);
+  if (!shown) return fallback;
+  return shown.guessed
+    ? `${shown.name} (name guessed from address)`
+    : shown.name;
+}
+
+const firstEmail = (p: PersonView) =>
+  p.identifiers.find((i) => i.kind === "email")?.raw ?? null;
+
+/** A person as structured content, with a guessed name beside a missing one. */
+function withGuess<T extends { name: string | null; email?: string | null }>(
+  p: T,
+  email: string | null | undefined = p.email,
+): T & { guessedName?: string } {
+  const shown = shownName(p.name, email);
+  return shown?.guessed ? { ...p, guessedName: shown.name } : p;
+}
+
+/** Structured content, with every person in a "people" list given their guessed name. */
+function guessed(structured: Record<string, unknown>): Record<string, unknown> {
+  const people = structured.people;
+  if (!Array.isArray(people)) return structured;
+  return {
+    ...structured,
+    people: people.map((p) =>
+      p && typeof p === "object" && "name" in p ? withGuess(p) : p,
+    ),
+  };
+}
+
 function summaryLine(p: PersonSummary): string {
   return (
-    [p.name ?? "(no name)", p.headline, p.email].filter(Boolean).join(" · ") +
-    ` [id ${p.id}]`
+    [nameText(p.name, p.email), p.headline, p.email]
+      .filter(Boolean)
+      .join(" · ") + ` [id ${p.id}]`
   );
 }
 
@@ -114,7 +153,7 @@ function list(people: PersonSummary[], empty: string): ToolResult {
         text: people.length === 0 ? empty : people.map(summaryLine).join("\n"),
       },
     ],
-    structuredContent: { people },
+    structuredContent: { people: people.map((p) => withGuess(p)) },
   };
 }
 
@@ -137,7 +176,7 @@ export function describeReason(
 
 /** A person's page as text: who they are, how you know them, and where each thing came from. */
 export function personText(p: PersonView): string {
-  const lines = [`${p.name ?? "(no name)"} [id ${p.id}]`];
+  const lines = [`${nameText(p.name, firstEmail(p))} [id ${p.id}]`];
   for (const role of p.roles)
     lines.push(`Role: ${role.title ? `${role.title} at ` : ""}${role.company}`);
   const byKind = (kind: string) =>
@@ -183,7 +222,7 @@ export function when(at: number): string {
 
 function meetingLine(m: UpcomingMeeting): string {
   const names = m.people
-    .map((p) => p.name ?? p.email ?? "(no name)")
+    .map((p) => nameText(p.name, p.email, p.email ?? "(no name)"))
     .join(", ");
   return `${when(m.at)}: ${m.subject ?? "(no title)"}, with ${names} [meeting ${m.id}]`;
 }
@@ -192,7 +231,7 @@ function attendeeText(a: BriefAttendee): string {
   const p = a.person;
   const role = p.roles[0];
   const lines = [
-    `${p.name ?? "(no name)"}${role ? `, ${role.title ? `${role.title} at ` : ""}${role.company}` : ""} [id ${p.id}]`,
+    `${nameText(p.name, firstEmail(p))}${role ? `, ${role.title ? `${role.title} at ` : ""}${role.company}` : ""} [id ${p.id}]`,
   ];
   const r = p.relationship;
   if (r.score > 0 || r.pinned)
@@ -308,7 +347,7 @@ const plain = (
   structured?: Record<string, unknown>,
 ): ToolResult => ({
   content: [{ type: "text", text: line }],
-  ...(structured ? { structuredContent: structured } : {}),
+  ...(structured ? { structuredContent: guessed(structured) } : {}),
 });
 
 async function capture(
@@ -429,7 +468,7 @@ export const TOOLS: Tool[] = [
       }
       return {
         content: [{ type: "text", text: personText(person) }],
-        structuredContent: { person },
+        structuredContent: { person: withGuess(person, firstEmail(person)) },
       };
     },
   },

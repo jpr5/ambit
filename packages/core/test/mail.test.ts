@@ -5,6 +5,7 @@ import {
   interactionFromEvent,
   interactionFromMail,
   isAutomatedAddress,
+  guessNameFromAddress,
   isSharedMailbox,
   type MailHeaders,
   parseAddressList,
@@ -339,4 +340,27 @@ test("a team list invited to a meeting is not a person in it", () => {
   expect(found).toMatchObject({
     counterparts: [{ email: "sam@example.org", name: "Sam Rivera" }],
   });
+});
+
+test("a name is guessed only from an address shaped like a person's name", () => {
+  expect(guessNameFromAddress("robin.hale@example.net")).toBe("Robin Hale");
+  expect(guessNameFromAddress("Ana_Lima@example.org")).toBe("Ana Lima");
+  expect(guessNameFromAddress("jean-luc.morel+work@example.com")).toBe(
+    "Jean Luc Morel",
+  );
+  expect(guessNameFromAddress("élodie.durand@example.fr")).toBe(
+    "Élodie Durand",
+  );
+  for (const email of [
+    "sam@example.org", // one part
+    "jsmith@example.com", // initial run into the surname
+    "chris.c@example.org", // a lone initial
+    "v-ana@example.com",
+    "t.lima97@example.com", // digits
+    "a.b.c.d@example.com", // too many parts to be a name
+    "no-reply@example.com", // a machine
+    "support@example.com", // a shared mailbox
+  ]) {
+    expect(guessNameFromAddress(email)).toBeNull();
+  }
 });

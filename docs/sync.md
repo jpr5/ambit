@@ -14,7 +14,7 @@ connector switched on, there is nothing to set up. Ask Claude to catch Ambit up 
 calendar (in Claude Desktop, the **Catch up from my mail and calendar** prompt does it). Claude reads
 through its own connector and hands Ambit only who wrote to whom, when, and the subject, and who came
 to which meeting. Ambit applies the same rules as its own sync (below), and `mail_coverage` tells
-Claude what is already read and what to read next, a month at a time, until a year is covered.
+Claude what is already read and what to read next, a month at a time, until three months are covered.
 
 To stay current, ask again now and then, or set up a scheduled task in Claude to do it daily.
 
@@ -24,7 +24,9 @@ What to know:
   the sender, recipients, date and subject, and stores nothing else, but the reading happens in
   Claude, as with anything you ask Claude to look at.
 - **It runs while Claude works**, in a chat or a scheduled task, and uses your Claude plan's usage.
-  A year of a busy mailbox takes a while; recent months come first.
+  Claude writes out every header it hands Ambit, so this way goes back three months, not a year:
+  on a real mailbox, two weeks of sent mail took about 20 connector calls. For a year of history,
+  use Ambit's own sync, below.
 - Ambit registers no app and holds no sign-in token for this.
 
 ## Ambit's own sync

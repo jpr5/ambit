@@ -133,6 +133,35 @@ export function isPersonAddress(email: string): boolean {
   return !isAutomatedAddress(email) && !isSharedMailbox(email);
 }
 
+/**
+ * A name read off an address shaped like first.last, first_last or first-last (two or three parts,
+ * letters only, none a lone initial), or null. Only a guess: it is shown as one and never stored, so
+ * a real name from a contact or a message always takes its place.
+ */
+export function guessNameFromAddress(email: string): string | null {
+  if (!isPersonAddress(email)) return null;
+  const local = email.slice(0, email.indexOf("@")).replace(/[+].*$/, "");
+  const parts = local.split(/[._-]/);
+  if (parts.length < 2 || parts.length > 3) return null;
+  if (!parts.every((part) => /^\p{L}{2,}$/u.test(part))) return null;
+  return parts
+    .map(
+      (part) =>
+        `${part[0]?.toLocaleUpperCase() ?? ""}${part.slice(1).toLocaleLowerCase()}`,
+    )
+    .join(" ");
+}
+
+/** The name to show for someone: theirs, or one guessed from their address and marked as a guess. */
+export function shownName(
+  name: string | null | undefined,
+  email: string | null | undefined,
+): { name: string; guessed: boolean } | null {
+  if (name) return { name, guessed: false };
+  const guess = email ? guessNameFromAddress(email) : null;
+  return guess ? { name: guess, guessed: true } : null;
+}
+
 export type MailRules = {
   /** More counterparts than this makes it a broadcast, not a conversation. */
   maxRecipients: number;

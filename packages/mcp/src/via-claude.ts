@@ -16,7 +16,12 @@ import { z } from "zod";
 import type { Tool, ToolContext, ToolResult } from "./tools";
 
 const DAY = 86_400_000;
-const YEAR = 365 * DAY;
+/**
+ * How far back a catch-up through the client goes. The client writes every header into its tool
+ * calls, so a year of mail costs hundreds of calls and the user's usage; three months is what that
+ * way does well, and Ambit's own sync reads a year.
+ */
+const REACH = 90 * DAY;
 export const VIA_CLAUDE = "claude";
 
 const ADDS = {
@@ -181,7 +186,7 @@ async function connectionFor(
   );
 }
 
-/** What to read next, so a year is covered and the latest stays current. */
+/** What to read next, so three months are covered and the latest stays current. */
 export function nextReads(
   coverage: Awaited<ReturnType<ToolContext["store"]["interactionCoverage"]>>,
   now: number,
@@ -198,17 +203,17 @@ export function nextReads(
         `Mail: catch up from ${day(mail.latest ?? now)} to today, sent and received.`,
       );
     }
-    if ((mail.earliest ?? now) > now - YEAR + 7 * DAY) {
+    if ((mail.earliest ?? now) > now - REACH + 7 * DAY) {
       const until = mail.earliest ?? now;
       steps.push(
-        `Mail: go further back, ${day(Math.max(until - 30 * DAY, now - YEAR))} to ${day(until)}, sent first. A year back is ${day(now - YEAR)}.`,
+        `Mail: go further back, ${day(Math.max(until - 30 * DAY, now - REACH))} to ${day(until)}, sent first. Three months back is ${day(now - REACH)}; older mail is for Ambit's own sync.`,
       );
     }
   }
   const meetings = coverage.meeting;
   steps.push(
     meetings.count === 0
-      ? `Calendar: read ${day(now - 90 * DAY)} to ${day(now + 14 * DAY)} and pass it with that calendar_window; then earlier quarters back to ${day(now - YEAR)}.`
+      ? `Calendar: read ${day(now - REACH)} to ${day(now + 14 * DAY)} and pass it with that calendar_window.`
       : `Calendar: read ${day(now - 7 * DAY)} to ${day(now + 14 * DAY)} again with that calendar_window, so moved and cancelled meetings are right.`,
   );
   return steps;
@@ -353,7 +358,7 @@ export const VIA_CLAUDE_TOOLS: Tool[] = [
     name: "mail_coverage",
     title: "What Ambit has read of the user's mail and calendar",
     description:
-      "For each mailbox the user's mail and calendar were read from through a connector: how much is recorded, from when to when, and what to read next to cover a year and stay current. Call it before reading mail for Ambit.",
+      "For each mailbox the user's mail and calendar were read from through a connector: how much is recorded, from when to when, and what to read next to cover three months and stay current. Call it before reading mail for Ambit.",
     inputSchema: z.strictObject({
       account: z
         .string()
@@ -420,4 +425,4 @@ export const CATCH_UP = `Bring Ambit up to date from my mail and calendar, using
 2. Mail: search my sent mail first, then mail I received, one date range at a time, newest first, as mail_coverage suggests. Ask for headers only wherever the connector offers that (for Gmail, the metadata view), and never read or pass a message body. Search results can show only some of the messages in a thread: when a thread holds more messages than the search showed, read that thread's headers as well, so none is missed. For each message take its id, date, sender, recipients (To and Cc) with their names, the subject if the headers give it, and its labels: SENT and any category label such as CATEGORY_UPDATES; leave the other labels out. Take each address as the message gives it. Mark a message as a list if it is a newsletter or mailing list, and as automated if it is a notification, receipt or other machine-sent mail.
 3. Pass what you found to record_mail_and_meetings, up to 200 messages a call, with my own address as account.
 4. Calendar: list my events for the range mail_coverage suggests, with their attendees and my response, and pass them all with that range as calendar_window.
-5. Keep going range by range until mail_coverage says a year is covered and nothing is left to catch up, or until I ask you to stop. Then tell me in a sentence or two what was added: how many messages and meetings, and how many people.`;
+5. Keep going range by range until mail_coverage says three months are covered and nothing is left to catch up, or until I ask you to stop. Then tell me in a sentence or two what was added: how many messages and meetings, and how many people.`;

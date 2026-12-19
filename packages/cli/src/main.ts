@@ -20,7 +20,7 @@ import {
 } from "@ambit/connectors";
 import { UnrecognizedContactFileError } from "@ambit/importers";
 import { startLocalView } from "@ambit/web";
-import type { Scope } from "@ambit/core";
+import { type Scope, shownName } from "@ambit/core";
 import {
   briefText,
   describeReason,
@@ -111,10 +111,22 @@ function print(text: string) {
   process.stdout.write(`${text}\n`);
 }
 
+/** A name to print; one guessed from the address says so. */
+function nameText(
+  name: string | null,
+  email: string | null | undefined,
+  fallback = "(no name)",
+): string {
+  const shown = shownName(name, email);
+  if (!shown) return fallback;
+  return shown.guessed ? `${shown.name} (guessed)` : shown.name;
+}
+
 function summaryLine(p: PersonSummary): string {
   return (
-    [p.name ?? "(no name)", p.headline, p.email].filter(Boolean).join(" · ") +
-    `  ${p.id}`
+    [nameText(p.name, p.email), p.headline, p.email]
+      .filter(Boolean)
+      .join(" · ") + `  ${p.id}`
   );
 }
 
@@ -424,7 +436,7 @@ export async function run(
           for (const m of meetings) {
             print(`${when(m.at)}  ${m.subject ?? "(no title)"}  ${m.id}`);
             print(
-              `  with ${m.people.map((p) => p.name ?? p.email ?? "(no name)").join(", ")}`,
+              `  with ${m.people.map((p) => nameText(p.name, p.email, p.email ?? "(no name)")).join(", ")}`,
             );
           }
         }

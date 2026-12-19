@@ -1,3 +1,4 @@
+import { shownName } from "@ambit/core";
 import type { PersonView, ReviewItem } from "@ambit/store";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -107,7 +108,9 @@ export function PeoplePage() {
                 params={{ id: p.id }}
                 className="block px-4 py-3 hover:bg-stone-50"
               >
-                <span className="font-medium">{p.name ?? "(no name)"}</span>
+                <span className="font-medium">
+                  <Name name={p.name} email={p.email} />
+                </span>
                 {p.headline ? (
                   <span className="text-stone-600"> · {p.headline}</span>
                 ) : null}
@@ -286,7 +289,9 @@ export function PersonPage({ id }: { id: string }) {
     p.identifiers.filter((i) => i.kind === kind).map((i) => i.raw);
   return (
     <>
-      <Heading>{p.name ?? "(no name)"}</Heading>
+      <Heading>
+        <Name name={p.name} email={by("email")[0]} />
+      </Heading>
       <Card label="Who">
         {p.roles.map((r) => (
           <p key={`${r.company}-${r.title}`}>
@@ -468,7 +473,11 @@ export function MeetingsPage() {
                     params={{ id: p.id }}
                     className="hover:underline"
                   >
-                    {p.name ?? p.email ?? "(no name)"}
+                    <Name
+                      name={p.name}
+                      email={p.email}
+                      fallback={p.email ?? "(no name)"}
+                    />
                   </Link>
                 </span>
               ))}
@@ -540,6 +549,29 @@ export function MergesPage() {
           ))}
         </ul>
       )}
+    </>
+  );
+}
+
+/** A person's name; one guessed from their address is marked, and goes once a real name arrives. */
+function Name({
+  name,
+  email,
+  fallback = "(no name)",
+}: {
+  name: string | null;
+  email: string | null | undefined;
+  fallback?: string;
+}) {
+  const shown = shownName(name, email);
+  if (!shown) return <>{fallback}</>;
+  if (!shown.guessed) return <>{shown.name}</>;
+  return (
+    <>
+      {shown.name}{" "}
+      <span className="text-sm font-normal text-stone-500">
+        (guessed from address)
+      </span>
     </>
   );
 }
