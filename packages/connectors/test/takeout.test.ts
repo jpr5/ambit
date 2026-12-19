@@ -3,11 +3,14 @@
  * the mbox, every occurrence of a repeating meeting from the .ics, and the same rules as a live sync.
  */
 import { expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 import { AmbitStore, openSqlite } from "@ambit/store";
 import { importTakeout } from "../src";
 
 const NOW = Date.UTC(2026, 11, 18);
-const EXPORT = new URL("../../../fixtures/takeout", import.meta.url).pathname;
+const EXPORT = fileURLToPath(
+  new URL("../../../fixtures/takeout", import.meta.url),
+);
 
 async function setUp() {
   const store = await AmbitStore.open(openSqlite(":memory:"), {
@@ -74,7 +77,9 @@ test("a Takeout export becomes people and their mail and meetings, and reading i
 
 test("an export with no mail or calendar files says what to do", async () => {
   const { store, scope } = await setUp();
-  const empty = new URL("../../../fixtures/vcard", import.meta.url).pathname;
+  const empty = fileURLToPath(
+    new URL("../../../fixtures/vcard", import.meta.url),
+  );
   await expect(importTakeout(store, scope, empty)).rejects.toThrow(
     "Unzip the Takeout export",
   );

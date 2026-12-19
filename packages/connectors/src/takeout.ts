@@ -20,8 +20,14 @@ import {
   type Scope,
 } from "@ambit/core";
 import type { AmbitStore } from "@ambit/store";
-import { mboxReader } from "mbox-reader";
-import ical, { type Attendee, type Organizer, type VEvent } from "node-ical";
+import type { Attendee, Organizer, VEvent } from "node-ical";
+
+/**
+ * The mbox and calendar libraries load only when a Takeout import runs: every other ambit command
+ * starts without them (on a cold Windows machine they cost seconds).
+ */
+const loadIcal = async () => (await import("node-ical")).default;
+const loadMbox = async () => (await import("mbox-reader")).mboxReader;
 
 const DAY = 86_400_000;
 export const TAKEOUT = "takeout";
@@ -174,12 +180,13 @@ export function eventFromIcs(
 }
 
 /** Every occurrence between `from` and `to` of the events in one .ics file. */
-export function eventsFromIcs(
+export async function eventsFromIcs(
   text: string,
   me: ReadonlySet<string>,
   from: number,
   to: number,
-): { events: CalendarEvent[]; notMine: number } {
+): Promise<{ events: CalendarEvent[]; notMine: number }> {
+  const ical = await loadIcal();
   const parsed = ical.sync.parseICS(text);
   const events: CalendarEvent[] = [];
   let notMine = 0;
@@ -289,7 +296,9 @@ export async function importTakeout(
   // Read every header first: mail you sent then adds people before their replies are matched.
   const mail: MailHeaders[] = [];
   let messages = 0;
+  const mboxReader = files.mbox.length > 0 ? await loadMbox() : null;
   for (const file of files.mbox) {
+    if (!mboxReader) break;
     for await (const message of mboxReader(createReadStream(file))) {
       messages++;
       if (messages % 5000 === 0) options.onProgress?.(messages);
@@ -333,7 +342,7 @@ export async function importTakeout(
   }
   let events = 0;
   for (const file of files.ics) {
-    const read = eventsFromIcs(await Bun.file(file).text(), me, from, to);
+    const read = await eventsFromIcs(await Bun.file(file).text(), me, from, to);
     for (let i = 0; i < read.notMine; i++) skip("not on your own calendar");
     for (const event of read.events) {
       events++;
