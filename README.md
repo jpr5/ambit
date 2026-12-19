@@ -108,7 +108,7 @@ applications can embed it.
 | [`packages/core`](packages/core) | The model, normalising, matching people, relationship scores, IDs and facts. No I/O. |
 | [`packages/importers`](packages/importers) | vCard, LinkedIn, Google Contacts and Outlook files into records the core understands |
 | [`packages/store`](packages/store) | The database: people, identifiers, roles, facts, merges and splits, interactions, scores, tags, export and backups |
-| [`packages/google`](packages/google) | Signing in to Google on your own computer, and syncing Gmail headers and Calendar |
+| [`packages/connectors`](packages/connectors) | Signing in to mail and calendar accounts on your own computer, and syncing them: Google |
 | [`packages/mcp`](packages/mcp) | The MCP server and its tools, on the official MCP SDK |
 | [`packages/web`](packages/web) | The local view `ambit open` serves: React, TanStack Router and Query, Tailwind, Hono |
 | [`packages/cli`](packages/cli) | The `ambit` command |

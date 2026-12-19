@@ -9,6 +9,7 @@
  * claims and revocation. What is ours is the loopback server and what Google asks for.
  */
 import * as oauth from "oauth4webapi";
+import { allowLoopbackHttp, listenForAnswer, SignInError } from "../loopback";
 
 export const GOOGLE_SCOPES = [
   "openid",
@@ -49,16 +50,6 @@ export type Tokens = {
   scopes: string[];
 };
 
-export class GoogleAuthError extends Error {
-  constructor(
-    message: string,
-    readonly code: string | null = null,
-  ) {
-    super(message);
-    this.name = "GoogleAuthError";
-  }
-}
-
 function authServer(endpoints: GoogleEndpoints): oauth.AuthorizationServer {
   return {
     issuer: endpoints.issuer,
@@ -68,31 +59,25 @@ function authServer(endpoints: GoogleEndpoints): oauth.AuthorizationServer {
   };
 }
 
-/** Plain HTTP only to this computer: a local stand-in for Google in tests. Everything else is HTTPS. */
 function requestOptions(endpoints: GoogleEndpoints) {
-  const urls = [endpoints.token, endpoints.revoke].map((u) => new URL(u));
-  const plain = urls.filter((u) => u.protocol === "http:");
-  const local = plain.every(
-    (u) => u.hostname === "127.0.0.1" || u.hostname === "localhost",
-  );
-  return plain.length > 0 && local
+  return allowLoopbackHttp([endpoints.token, endpoints.revoke])
     ? { [oauth.allowInsecureRequests]: true }
     : {};
 }
 
-function authError(e: unknown): GoogleAuthError {
-  if (e instanceof GoogleAuthError) return e;
+function authError(e: unknown): SignInError {
+  if (e instanceof SignInError) return e;
   if (
     e instanceof oauth.ResponseBodyError ||
     e instanceof oauth.AuthorizationResponseError
   ) {
     const description = e.error_description ? `: ${e.error_description}` : "";
-    return new GoogleAuthError(
+    return new SignInError(
       `Google refused the sign-in (${e.error})${description}`,
       e.error,
     );
   }
-  return new GoogleAuthError(
+  return new SignInError(
     `Google sign-in failed: ${e instanceof Error ? e.message : String(e)}`,
     null,
   );
@@ -110,10 +95,6 @@ function toTokens(result: oauth.TokenEndpointResponse, now: number): Tokens {
   };
 }
 
-const PAGE = (title: string, line: string) =>
-  `<!doctype html><meta charset="utf-8"><title>${title}</title>` +
-  `<body style="font:16px system-ui;margin:4rem auto;max-width:32rem"><h1>${title}</h1><p>${line}</p></body>`;
-
 export type SignIn = {
   /** Open this in the person's browser. */
   url: string;
@@ -123,10 +104,7 @@ export type SignIn = {
   cancel(): void;
 };
 
-/**
- * Start a sign-in. Listens on 127.0.0.1 at a port the system picks, for one answer, for at most
- * `timeoutMs`.
- */
+/** Start a sign-in: the loopback server listens for Google's answer, for at most `timeoutMs`. */
 export async function startSignIn(
   client: OAuthClient,
   options: {
@@ -145,36 +123,18 @@ export async function startSignIn(
   const verifier = oauth.generateRandomCodeVerifier();
   const challenge = await oauth.calculatePKCECodeChallenge(verifier);
   const state = oauth.generateRandomState();
-  let settle!: { resolve: (t: Tokens) => void; reject: (e: Error) => void };
-  const tokens = new Promise<Tokens>((resolve, reject) => {
-    settle = { resolve, reject };
-  });
-  // The answer can come before the caller awaits it (a refusal while the browser is still open).
-  tokens.catch(() => undefined);
-  let done = false;
-
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: async (request) => {
-      const url = new URL(request.url);
-      if (url.pathname !== "/" || done)
-        return new Response("Not found", { status: 404 });
-      if (url.searchParams.get("state") !== state) {
-        return new Response(
-          PAGE(
-            "Sign-in not recognised",
-            "This answer was not for Ambit's sign-in.",
-          ),
-          {
-            status: 400,
-            headers: { "content-type": "text/html; charset=utf-8" },
-          },
-        );
-      }
-      done = true;
+  const loopback = listenForAnswer<Tokens>({
+    state,
+    provider: "Google",
+    ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+    handle: async (answer, redirectUri) => {
       try {
-        const params = oauth.validateAuthResponse(as, oauthClient, url, state);
+        const params = oauth.validateAuthResponse(
+          as,
+          oauthClient,
+          answer,
+          state,
+        );
         const response = await oauth.authorizationCodeGrantRequest(
           as,
           oauthClient,
@@ -184,7 +144,7 @@ export async function startSignIn(
           verifier,
           requestOptions(endpoints),
         );
-        const result = toTokens(
+        return toTokens(
           await oauth.processAuthorizationCodeResponse(
             as,
             oauthClient,
@@ -192,50 +152,12 @@ export async function startSignIn(
           ),
           now(),
         );
-        settle.resolve(result);
-        return new Response(
-          PAGE(
-            "Ambit is connected",
-            "You can close this tab and go back to Ambit.",
-          ),
-          {
-            headers: { "content-type": "text/html; charset=utf-8" },
-          },
-        );
       } catch (e) {
-        settle.reject(authError(e));
-        return new Response(
-          PAGE(
-            "Ambit is not connected",
-            "Go back to Ambit to see what happened.",
-          ),
-          {
-            status: 400,
-            headers: { "content-type": "text/html; charset=utf-8" },
-          },
-        );
-      } finally {
-        // Let this page reach the browser before the server goes.
-        setTimeout(() => stop(false), 0);
+        throw authError(e);
       }
     },
   });
-  const redirectUri = `http://127.0.0.1:${server.port}/`;
-  const timer = setTimeout(
-    () => {
-      if (done) return;
-      done = true;
-      settle.reject(
-        new GoogleAuthError("Gave up waiting for Google sign-in", "timeout"),
-      );
-      stop();
-    },
-    options.timeoutMs ?? 5 * 60_000,
-  );
-  const stop = (force = true) => {
-    clearTimeout(timer);
-    server.stop(force);
-  };
+  const redirectUri = loopback.redirectUri;
 
   const params = new URLSearchParams({
     client_id: client.clientId,
@@ -254,13 +176,8 @@ export async function startSignIn(
 
   return {
     url: `${endpoints.authorize}?${params}`,
-    tokens,
-    cancel: () => {
-      if (done) return;
-      done = true;
-      settle.reject(new GoogleAuthError("Sign-in cancelled", "cancelled"));
-      stop();
-    },
+    tokens: loopback.result,
+    cancel: loopback.cancel,
   };
 }
 

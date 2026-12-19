@@ -13,7 +13,7 @@ import {
   type Scope,
 } from "@ambit/core";
 import type { AmbitStore, Connection, InteractionReport } from "@ambit/store";
-import { GoogleApiError, type GoogleApi } from "./api";
+import { type Api, ApiError } from "../http";
 
 const DAY = 86_400_000;
 
@@ -160,7 +160,7 @@ function addReports(into: InteractionReport, from: InteractionReport) {
 }
 
 export async function syncGoogle(
-  api: GoogleApi,
+  api: Api,
   store: AmbitStore,
   scope: Scope,
   connection: Connection,
@@ -227,7 +227,7 @@ export async function syncGoogle(
         );
       } catch (e) {
         // Deleted between the list and the fetch.
-        if (e instanceof GoogleApiError && e.status === 404) return null;
+        if (e instanceof ApiError && e.status === 404) return null;
         throw e;
       }
     }).then((all) => all.filter((m): m is GmailMessage => m !== null));
@@ -306,7 +306,7 @@ export async function syncGoogle(
       await save();
     } catch (e) {
       // Google keeps history for about a week; older than that it answers 404 and a full sync starts over.
-      if (!(e instanceof GoogleApiError && e.status === 404)) throw e;
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
       say("Mail history expired; reading the past year again");
       gmail = { historyId: null, full: null };
     }

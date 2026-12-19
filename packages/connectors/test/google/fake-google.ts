@@ -3,7 +3,7 @@
  * documents and refusing what Google refuses: `q` or a full message under the metadata scope, a code
  * without its PKCE verifier, history older than Google keeps, an expired token.
  */
-import type { GoogleEndpoints } from "../src";
+import type { GoogleEndpoints } from "../../src";
 
 export type FakeMessage = {
   id: string;

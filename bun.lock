@@ -16,11 +16,11 @@
       "name": "@ambit/cli",
       "version": "0.2.0-dev",
       "bin": {
-        "ambit": "./src/main.ts",
+        "ambit": "./src/bin.ts",
       },
       "dependencies": {
+        "@ambit/connectors": "workspace:*",
         "@ambit/core": "workspace:*",
-        "@ambit/google": "workspace:*",
         "@ambit/importers": "workspace:*",
         "@ambit/mcp": "workspace:*",
         "@ambit/store": "workspace:*",
@@ -30,21 +30,21 @@
         "@typescript/native": "npm:typescript@^7.0.2",
       },
     },
-    "packages/core": {
-      "name": "@ambit/core",
-      "version": "0.0.0",
-      "devDependencies": {
-        "@typescript/native": "npm:typescript@^7.0.2",
-      },
-    },
-    "packages/google": {
-      "name": "@ambit/google",
+    "packages/connectors": {
+      "name": "@ambit/connectors",
       "version": "0.0.0",
       "dependencies": {
         "@ambit/core": "workspace:*",
         "@ambit/store": "workspace:*",
         "oauth4webapi": "^3.8.9",
       },
+      "devDependencies": {
+        "@typescript/native": "npm:typescript@^7.0.2",
+      },
+    },
+    "packages/core": {
+      "name": "@ambit/core",
+      "version": "0.0.0",
       "devDependencies": {
         "@typescript/native": "npm:typescript@^7.0.2",
       },
@@ -111,9 +111,9 @@
   "packages": {
     "@ambit/cli": ["@ambit/cli@workspace:packages/cli"],
 
-    "@ambit/core": ["@ambit/core@workspace:packages/core"],
+    "@ambit/connectors": ["@ambit/connectors@workspace:packages/connectors"],
 
-    "@ambit/google": ["@ambit/google@workspace:packages/google"],
+    "@ambit/core": ["@ambit/core@workspace:packages/core"],
 
     "@ambit/importers": ["@ambit/importers@workspace:packages/importers"],
 

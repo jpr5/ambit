@@ -1,7 +1,7 @@
 {
-  "name": "@ambit/google",
+  "name": "@ambit/connectors",
   "version": "0.0.0",
-  "description": "Ambit's Google connector: sign-in on your own computer, then Gmail headers and Calendar events into interactions.",
+  "description": "Ambit's mail and calendar connectors: Google and Microsoft 365, signed in on your own computer with your own app, into interactions.",
   "license": "Elastic-2.0",
   "type": "module",
   "exports": {

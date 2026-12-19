@@ -5,15 +5,15 @@
 import type { Scope } from "@ambit/core";
 import type { AmbitStore, Connection } from "@ambit/store";
 import { googleApi } from "./api";
+import { SignInError } from "../loopback";
 import {
   GOOGLE_ENDPOINTS,
-  GoogleAuthError,
   type GoogleEndpoints,
   type OAuthClient,
   revokeToken,
   startSignIn,
 } from "./oauth";
-import { type Secrets, secretNames } from "./secrets";
+import { type Secrets, secretNames } from "../secrets";
 import { type SyncOptions, type SyncReport, syncGoogle } from "./sync";
 
 export type ConnectOptions = {
@@ -41,12 +41,12 @@ export async function connectGoogle(
   await options.open(signIn.url);
   const tokens = await signIn.tokens;
   if (!tokens.email)
-    throw new GoogleAuthError(
+    throw new SignInError(
       "Google did not say which account signed in",
       "no_email",
     );
   if (!tokens.refreshToken) {
-    throw new GoogleAuthError(
+    throw new SignInError(
       "Google did not hand over a refresh token; remove Ambit's access and try again",
       "no_refresh_token",
     );
@@ -55,12 +55,12 @@ export async function connectGoogle(
     (s) => !tokens.scopes.some((g) => g.endsWith(s)),
   );
   if (tokens.scopes.length > 0 && missing.length > 0) {
-    throw new GoogleAuthError(
+    throw new SignInError(
       `The sign-in left out access Ambit needs: ${missing.join(", ")}`,
       "scope",
     );
   }
-  const names = secretNames(tokens.email);
+  const names = secretNames("google", tokens.email);
   await secrets.set(names.refreshToken, tokens.refreshToken);
   await secrets.set(names.clientSecret, client.clientSecret);
   return store.connect(scope, "google", tokens.email, {
@@ -88,7 +88,7 @@ export async function syncConnection(
   } = {},
 ): Promise<SyncReport> {
   const endpoints = options.endpoints ?? endpointsOf(connection);
-  const names = secretNames(connection.account);
+  const names = secretNames("google", connection.account);
   const [refreshToken, clientSecret] = await Promise.all([
     secrets.get(names.refreshToken),
     secrets.get(names.clientSecret),
@@ -99,7 +99,7 @@ export async function syncConnection(
       status: "error",
       lastError: "Sign-in missing: connect again",
     });
-    throw new GoogleAuthError(
+    throw new SignInError(
       `No sign-in saved for ${connection.account}: run \`ambit connect google\` again`,
       "missing",
     );
@@ -116,8 +116,7 @@ export async function syncConnection(
     return await syncGoogle(api, store, scope, connection, endpoints, options);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    const signedOut =
-      e instanceof GoogleAuthError && e.code === "invalid_grant";
+    const signedOut = e instanceof SignInError && e.code === "invalid_grant";
     await store.updateConnection(scope, connection.id, {
       lastError: signedOut
         ? "Google sign-in expired or was revoked: connect again"
@@ -136,7 +135,7 @@ export async function disconnectGoogle(
   connection: Connection,
   options: { forget?: boolean } = {},
 ): Promise<{ forgotten: number }> {
-  const names = secretNames(connection.account);
+  const names = secretNames("google", connection.account);
   const [refreshToken, clientSecret] = await Promise.all([
     secrets.get(names.refreshToken),
     secrets.get(names.clientSecret),

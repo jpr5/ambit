@@ -7,10 +7,10 @@ import { AmbitStore, openSqlite } from "@ambit/store";
 import {
   connectGoogle,
   disconnectGoogle,
-  GoogleAuthError,
+  SignInError,
   memorySecrets,
   syncConnection,
-} from "../src";
+} from "../../src";
 import { fakeGoogle } from "./fake-google";
 
 const DAY = 86_400_000;
@@ -172,7 +172,7 @@ describe("connecting", () => {
         endpoints: google.endpoints,
         open: browser,
       }),
-    ).rejects.toBeInstanceOf(GoogleAuthError);
+    ).rejects.toBeInstanceOf(SignInError);
     expect(await store.connections(scope)).toEqual([]);
     expect(secrets.all()).toEqual({});
   });

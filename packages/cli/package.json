@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@ambit/core": "workspace:*",
-    "@ambit/google": "workspace:*",
+    "@ambit/connectors": "workspace:*",
     "@ambit/importers": "workspace:*",
     "@ambit/mcp": "workspace:*",
     "@ambit/store": "workspace:*",

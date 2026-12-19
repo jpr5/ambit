@@ -39,10 +39,10 @@ export function memorySecrets(
 }
 
 /** The keychain names for one connected account. */
-export function secretNames(account: string) {
+export function secretNames(provider: "google" | "microsoft", account: string) {
   const key = account.trim().toLowerCase();
   return {
-    refreshToken: `google:${key}:refresh-token`,
-    clientSecret: `google:${key}:client-secret`,
+    refreshToken: `${provider}:${key}:refresh-token`,
+    clientSecret: `${provider}:${key}:client-secret`,
   };
 }

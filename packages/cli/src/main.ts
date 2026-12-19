@@ -10,13 +10,13 @@ import { parseArgs } from "node:util";
 import {
   connectGoogle,
   disconnectGoogle,
-  GoogleAuthError,
+  SignInError,
   keychainSecrets,
   type OAuthClient,
   type Secrets,
   type SyncReport,
   syncConnection,
-} from "@ambit/google";
+} from "@ambit/connectors";
 import { UnrecognizedContactFileError } from "@ambit/importers";
 import { startLocalView } from "@ambit/web";
 import type { Scope } from "@ambit/core";
@@ -724,7 +724,7 @@ export function main(argv: string[]): void {
     (e: unknown) => {
       const usage =
         e instanceof UsageError || e instanceof UnrecognizedContactFileError;
-      if (e instanceof GoogleAuthError) {
+      if (e instanceof SignInError) {
         process.stderr.write(`ambit: ${e.message}\n`);
         process.exit(1);
       }
