@@ -148,4 +148,67 @@ CREATE TABLE events (
 CREATE INDEX events_by_owner ON events (tenant_id, owner_id, created_at);
 `,
   },
+  {
+    version: 2,
+    name: "interactions, connections, tags, closeness",
+    sql: `
+CREATE TABLE connections (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  account TEXT NOT NULL,
+  source_id TEXT NOT NULL REFERENCES sources (id),
+  settings TEXT NOT NULL,
+  state TEXT NOT NULL,
+  status TEXT NOT NULL,
+  last_synced_at BIGINT,
+  last_error TEXT,
+  created_at BIGINT NOT NULL,
+  UNIQUE (tenant_id, owner_id, provider, account)
+);
+
+CREATE TABLE interactions (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people (id),
+  origin_person_id TEXT NOT NULL REFERENCES people (id),
+  source_id TEXT NOT NULL REFERENCES sources (id),
+  external_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  at BIGINT NOT NULL,
+  subject TEXT,
+  created_at BIGINT NOT NULL,
+  UNIQUE (tenant_id, owner_id, source_id, external_id, origin_person_id)
+);
+CREATE INDEX interactions_by_person ON interactions (person_id, at);
+
+CREATE TABLE tags (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  key TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  UNIQUE (tenant_id, owner_id, key)
+);
+
+CREATE TABLE person_tags (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people (id),
+  origin_person_id TEXT NOT NULL REFERENCES people (id),
+  tag_id TEXT NOT NULL REFERENCES tags (id),
+  created_at BIGINT NOT NULL,
+  UNIQUE (tenant_id, owner_id, origin_person_id, tag_id)
+);
+CREATE INDEX person_tags_by_person ON person_tags (person_id);
+
+ALTER TABLE people ADD COLUMN closeness TEXT;
+ALTER TABLE people ADD COLUMN pinned_score BIGINT;
+`,
+  },
 ];

@@ -7,6 +7,15 @@
 import {
   type Clock,
   type ContactRecord,
+  type Cooling,
+  coolingOff,
+  emptyContact,
+  explainCooling,
+  explainScore,
+  type FoundInteraction,
+  type Interaction,
+  type RelationshipScore,
+  scoreRelationship,
   domainCompanyKey,
   type FactKind,
   factKey,
@@ -63,8 +72,59 @@ export type PersonView = {
     knownSince: string | null;
   }[];
   merges: { id: string; mergedPersonId: string; reason: MatchReason | { by: "by_hand" }; createdAt: number }[];
+  tags: string[];
+  relationship: Relationship;
   createdAt: number;
   updatedAt: number;
+};
+
+export type Closeness = "close" | "distant" | "do_not_suggest";
+
+export type Relationship = {
+  /** 0 to 100: the person's pinned score if they set one, else the computed one. */
+  score: number;
+  pinned: boolean;
+  computed: RelationshipScore;
+  /** One sentence: what the score rests on. */
+  explanation: string;
+  closeness: Closeness | null;
+  cooling: Cooling | null;
+  coolingExplanation: string | null;
+  nextMeeting: { at: number; subject: string | null } | null;
+};
+
+export type Connection = {
+  id: string;
+  provider: string;
+  account: string;
+  sourceId: string;
+  settings: Record<string, unknown>;
+  state: Record<string, unknown>;
+  status: "connected" | "disconnected" | "error";
+  lastSyncedAt: number | null;
+  lastError: string | null;
+  createdAt: number;
+};
+
+export type InteractionReport = {
+  /** Interactions recorded for the first time. */
+  added: number;
+  /** People added to the network: people you wrote to or met with. */
+  newPeople: number;
+  /** Counterparts left out because they are not in your network and you never wrote to or met them. */
+  unknownSkipped: number;
+};
+
+export type ReviewItem = {
+  factId: string;
+  personId: string;
+  personName: string | null;
+  kind: FactKind;
+  value: string;
+  status: FactStatus;
+  source: { kind: FactSourceKind; ref: string | null };
+  quote: string | null;
+  createdAt: number;
 };
 
 export type ImportReport =
@@ -90,6 +150,9 @@ export type AddFactResult =
   | { status: "invalid" };
 
 type Row = Record<string, unknown>;
+
+/** Tables whose rows belong to a person and carry origin_person_id: merges move them, splits move them back. */
+const PERSON_TABLES = ["identifiers", "roles", "facts", "appearances", "interactions", "person_tags"] as const;
 
 function parseJson<T>(text: unknown): T | null {
   if (typeof text !== "string") return null;
@@ -340,6 +403,7 @@ export class AmbitStore {
     plan: Exclude<ImportPlan, { action: "skip" }>,
     record: ContactRecord,
     sourceId: string,
+    appearance: "always" | "once" = "always",
   ): Promise<string> {
     const s = [scope.tenantId, scope.ownerId];
     const now = this.now();
@@ -410,6 +474,14 @@ export class AmbitStore {
       });
     }
 
+    if (appearance === "once") {
+      // A mail account is one source with thousands of messages: note it on the person once.
+      const [seen] = await tx.all(
+        "SELECT 1 AS one FROM appearances WHERE person_id = ? AND source_id = ? AND tenant_id = ? AND owner_id = ? LIMIT 1",
+        [personId, sourceId, ...s],
+      );
+      if (seen) return personId;
+    }
     await tx.run(
       `INSERT INTO appearances (id, tenant_id, owner_id, person_id, origin_person_id, source_id, source_ref, matched_by, known_since, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -451,7 +523,7 @@ export class AmbitStore {
     reason: MatchReason | { by: "by_hand" },
   ): Promise<string> {
     const s = [scope.tenantId, scope.ownerId];
-    for (const table of ["identifiers", "roles", "facts", "appearances"]) {
+    for (const table of PERSON_TABLES) {
       await tx.run(`UPDATE ${table} SET person_id = ? WHERE person_id = ? AND tenant_id = ? AND owner_id = ?`, [
         keptId,
         mergedId,
@@ -528,7 +600,7 @@ export class AmbitStore {
       }
       const members = [...group];
       const marks = members.map(() => "?").join(", ");
-      for (const table of ["identifiers", "roles", "facts", "appearances"]) {
+      for (const table of PERSON_TABLES) {
         await tx.run(
           `UPDATE ${table} SET person_id = ? WHERE person_id = ? AND origin_person_id IN (${marks}) AND tenant_id = ? AND owner_id = ?`,
           [merge.merged_person_id, merge.kept_person_id, ...members, ...s],
@@ -806,6 +878,12 @@ export class AmbitStore {
        WHERE kept_person_id = ? AND split_at IS NULL AND tenant_id = ? AND owner_id = ? ORDER BY created_at, id`,
       [id, ...s],
     );
+    const tags = await this.db.all<{ name: string }>(
+      `SELECT DISTINCT t.name FROM person_tags pt JOIN tags t ON t.id = pt.tag_id
+       WHERE pt.person_id = ? AND pt.tenant_id = ? AND pt.owner_id = ? ORDER BY t.name`,
+      [id, ...s],
+    );
+    const relationship = await this.relationship(scope, id);
     // One role per company and title, whatever source it came from.
     const seenRoles = new Set<string>();
     return {
@@ -843,9 +921,439 @@ export class AmbitStore {
         reason: parseJson<MatchReason | { by: "by_hand" }>(m.reason) ?? { by: "by_hand" },
         createdAt: Number(m.created_at),
       })),
+      tags: tags.map((t) => t.name),
+      relationship: relationship ?? emptyRelationship(),
       createdAt: person.created_at,
       updatedAt: person.updated_at,
     };
+  }
+
+
+  // Connections: mail and calendar accounts, each one source.
+
+  private toConnection(row: Row): Connection {
+    return {
+      id: String(row.id),
+      provider: String(row.provider),
+      account: String(row.account),
+      sourceId: String(row.source_id),
+      settings: parseJson<Record<string, unknown>>(row.settings) ?? {},
+      state: parseJson<Record<string, unknown>>(row.state) ?? {},
+      status: row.status as Connection["status"],
+      lastSyncedAt: row.last_synced_at === null ? null : Number(row.last_synced_at),
+      lastError: (row.last_error as string | null) ?? null,
+      createdAt: Number(row.created_at),
+    };
+  }
+
+  /**
+   * Record a mail or calendar account. Connecting the same account again reconnects it, keeping
+   * what was synced before.
+   */
+  async connect(
+    scope: Scope,
+    provider: string,
+    account: string,
+    settings: Record<string, unknown> = {},
+  ): Promise<Connection> {
+    const s = [scope.tenantId, scope.ownerId];
+    const accountKey = account.trim().toLowerCase();
+    return this.db.transaction(async (tx) => {
+      const [existing] = await tx.all<Row>(
+        "SELECT * FROM connections WHERE tenant_id = ? AND owner_id = ? AND provider = ? AND account = ?",
+        [...s, provider, accountKey],
+      );
+      if (existing) {
+        await tx.run("UPDATE connections SET settings = ?, status = 'connected', last_error = NULL WHERE id = ?", [
+          JSON.stringify(settings),
+          existing.id,
+        ]);
+        await this.event(tx, scope, "reconnected", String(existing.id), { provider, account: accountKey });
+        return this.toConnection({ ...existing, settings: JSON.stringify(settings), status: "connected", last_error: null });
+      }
+      const sourceId = this.id();
+      await tx.run(
+        "INSERT INTO sources (id, tenant_id, owner_id, kind, format, label, content_hash, record_count, imported_at) VALUES (?, ?, ?, 'connection', ?, ?, ?, 0, ?)",
+        [sourceId, ...s, provider, accountKey, `connection:${provider}:${accountKey}`, this.now()],
+      );
+      const id = this.id();
+      const now = this.now();
+      await tx.run(
+        "INSERT INTO connections (id, tenant_id, owner_id, provider, account, source_id, settings, state, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 'connected', ?)",
+        [id, ...s, provider, accountKey, sourceId, JSON.stringify(settings), now],
+      );
+      await this.event(tx, scope, "connected", id, { provider, account: accountKey });
+      const [row] = await tx.all<Row>("SELECT * FROM connections WHERE id = ?", [id]);
+      if (!row) throw new Error("unreachable: connection just inserted");
+      return this.toConnection(row);
+    });
+  }
+
+  async connections(scope: Scope): Promise<Connection[]> {
+    const rows = await this.db.all<Row>(
+      "SELECT * FROM connections WHERE tenant_id = ? AND owner_id = ? ORDER BY created_at, id",
+      [scope.tenantId, scope.ownerId],
+    );
+    return rows.map((row) => this.toConnection(row));
+  }
+
+  /** Save where a sync got to, and how it went. */
+  async updateConnection(
+    scope: Scope,
+    connectionId: string,
+    update: {
+      state?: Record<string, unknown>;
+      status?: Connection["status"];
+      lastSyncedAt?: number;
+      lastError?: string | null;
+    },
+  ): Promise<void> {
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    if (update.state !== undefined) {
+      sets.push("state = ?");
+      values.push(JSON.stringify(update.state));
+    }
+    if (update.status !== undefined) {
+      sets.push("status = ?");
+      values.push(update.status);
+    }
+    if (update.lastSyncedAt !== undefined) {
+      sets.push("last_synced_at = ?");
+      values.push(update.lastSyncedAt);
+    }
+    if (update.lastError !== undefined) {
+      sets.push("last_error = ?");
+      values.push(update.lastError);
+    }
+    if (sets.length === 0) return;
+    await this.db.run(`UPDATE connections SET ${sets.join(", ")} WHERE id = ? AND tenant_id = ? AND owner_id = ?`, [
+      ...values,
+      connectionId,
+      scope.tenantId,
+      scope.ownerId,
+    ]);
+  }
+
+  /**
+   * Stop syncing an account. With `forget`, also delete every interaction it brought in. People it
+   * added stay, with anything else known about them; their scores fall back to what is left.
+   */
+  async disconnect(scope: Scope, connectionId: string, options: { forget?: boolean } = {}): Promise<{ forgotten: number }> {
+    const s = [scope.tenantId, scope.ownerId];
+    return this.db.transaction(async (tx) => {
+      const [row] = await tx.all<Row>("SELECT * FROM connections WHERE id = ? AND tenant_id = ? AND owner_id = ?", [
+        connectionId,
+        ...s,
+      ]);
+      if (!row) throw new Error(`No connection ${connectionId}`);
+      await tx.run("UPDATE connections SET status = 'disconnected', state = '{}' WHERE id = ?", [connectionId]);
+      let forgotten = 0;
+      if (options.forget) {
+        const deleted = await tx.all(
+          "DELETE FROM interactions WHERE source_id = ? AND tenant_id = ? AND owner_id = ? RETURNING id",
+          [row.source_id, ...s],
+        );
+        forgotten = deleted.length;
+        await tx.run("DELETE FROM appearances WHERE source_id = ? AND tenant_id = ? AND owner_id = ?", [row.source_id, ...s]);
+      }
+      await this.event(tx, scope, "disconnected", connectionId, { forget: options.forget === true, forgotten });
+      return { forgotten };
+    });
+  }
+
+  /**
+   * Tie interactions found in mail or a calendar to people, and record them. Each counterpart is
+   * matched by the same rules as an import. Someone unknown becomes a new person only when the
+   * interaction allows it (mail you sent, meetings): see `interactionFromMail`.
+   */
+  async recordInteractions(scope: Scope, sourceId: string, found: readonly FoundInteraction[]): Promise<InteractionReport> {
+    const report: InteractionReport = { added: 0, newPeople: 0, unknownSkipped: 0 };
+    if (found.length === 0) return report;
+    return this.db.transaction(async (tx) => {
+      const index = this.index(scope, tx);
+      for (const interaction of found) {
+        for (const counterpart of interaction.counterparts) {
+          const record = emptyContact(`${interaction.kind} ${interaction.externalId}`);
+          record.displayName = counterpart.name;
+          record.emails = [counterpart.email];
+          const plan = await planImport(index, record);
+          if (plan.action === "skip") continue;
+          if (plan.action === "create" && !interaction.mayCreatePeople) {
+            report.unknownSkipped++;
+            continue;
+          }
+          const personId = await this.applyPlan(tx, scope, plan, record, sourceId, "once");
+          if (plan.action === "create") report.newPeople++;
+          const inserted = await tx.all(
+            `INSERT INTO interactions (id, tenant_id, owner_id, person_id, origin_person_id, source_id, external_id, kind, direction, at, subject, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (tenant_id, owner_id, source_id, external_id, origin_person_id) DO NOTHING RETURNING id`,
+            [
+              this.id(),
+              scope.tenantId,
+              scope.ownerId,
+              personId,
+              personId,
+              sourceId,
+              interaction.externalId,
+              interaction.kind,
+              interaction.direction,
+              interaction.at,
+              interaction.subject,
+              this.now(),
+            ],
+          );
+          report.added += inserted.length;
+        }
+      }
+      return report;
+    });
+  }
+
+  // Relationships: scores, closeness, going cold.
+
+  private async interactionRows(scope: Scope, personId: string | null): Promise<(Interaction & { personId: string; subject: string | null })[]> {
+    const rows = await this.db.all<Row>(
+      `SELECT person_id, kind, direction, at, subject FROM interactions
+       WHERE tenant_id = ? AND owner_id = ?${personId ? " AND person_id = ?" : ""} ORDER BY at, id`,
+      personId ? [scope.tenantId, scope.ownerId, personId] : [scope.tenantId, scope.ownerId],
+    );
+    return rows.map((r) => ({
+      personId: String(r.person_id),
+      kind: r.kind as Interaction["kind"],
+      direction: r.direction as Interaction["direction"],
+      at: Number(r.at),
+      subject: (r.subject as string | null) ?? null,
+    }));
+  }
+
+  private relationshipFrom(
+    interactions: readonly (Interaction & { subject: string | null })[],
+    person: { closeness: Closeness | null; pinned_score: number | null },
+    now: number,
+  ): Relationship {
+    const computed = scoreRelationship(interactions, now);
+    const cooling = coolingOff(interactions, now);
+    const next = interactions.find((i) => i.at > now && i.kind === "meeting");
+    const pinned = person.pinned_score !== null && person.pinned_score !== undefined;
+    const explanation = explainScore(computed);
+    return {
+      score: pinned ? Number(person.pinned_score) : computed.score,
+      pinned,
+      computed,
+      explanation: pinned ? `Pinned at ${person.pinned_score}. ${explanation}` : explanation,
+      closeness: person.closeness ?? null,
+      cooling,
+      coolingExplanation: cooling ? explainCooling(cooling) : null,
+      nextMeeting: next ? { at: next.at, subject: next.subject } : null,
+    };
+  }
+
+  /** How strong a relationship is, and why. Null for an unknown person. */
+  async relationship(scope: Scope, personId: string, now: number = this.now()): Promise<Relationship | null> {
+    const id = await this.resolvePersonId(this.db, scope, personId);
+    if (!id) return null;
+    const [person] = await this.db.all<{ closeness: Closeness | null; pinned_score: number | null }>(
+      "SELECT closeness, pinned_score FROM people WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+      [id, scope.tenantId, scope.ownerId],
+    );
+    if (!person) return null;
+    return this.relationshipFrom(await this.interactionRows(scope, id), person, now);
+  }
+
+  private async everyRelationship(scope: Scope, now: number) {
+    const people = await this.db.all<{ id: string; closeness: Closeness | null; pinned_score: number | null }>(
+      "SELECT id, closeness, pinned_score FROM people WHERE tenant_id = ? AND owner_id = ? AND merged_into IS NULL",
+      [scope.tenantId, scope.ownerId],
+    );
+    const byPerson = new Map<string, (Interaction & { subject: string | null })[]>();
+    for (const row of await this.interactionRows(scope, null)) {
+      const list = byPerson.get(row.personId) ?? [];
+      list.push(row);
+      byPerson.set(row.personId, list);
+    }
+    return people.map((p) => {
+      const interactions = byPerson.get(p.id) ?? [];
+      return { id: p.id, interactions, relationship: this.relationshipFrom(interactions, p, now) };
+    });
+  }
+
+  /** The strongest relationships first. People with no score at all are left out. */
+  async strongest(scope: Scope, limit = 20, now: number = this.now()): Promise<(PersonSummary & { score: number; explanation: string })[]> {
+    const ranked = (await this.everyRelationship(scope, now))
+      .filter((r) => r.relationship.score > 0)
+      .sort((a, b) => b.relationship.score - a.relationship.score || a.id.localeCompare(b.id))
+      .slice(0, limit);
+    const summaries = await this.summaries(
+      scope,
+      ranked.map((r) => r.id),
+    );
+    return ranked.flatMap((r) => {
+      const summary = summaries.find((x) => x.id === r.id);
+      return summary ? [{ ...summary, score: r.relationship.score, explanation: r.relationship.explanation }] : [];
+    });
+  }
+
+  /**
+   * People worth getting back in touch with: regular contact that has gone quiet. Ranked by how strong
+   * the relationship was when you were last in touch. People marked distant or not to suggest are
+   * never suggested.
+   */
+  async reconnectSuggestions(
+    scope: Scope,
+    limit = 10,
+    now: number = this.now(),
+  ): Promise<(PersonSummary & { strengthThen: number; why: string })[]> {
+    const ranked = (await this.everyRelationship(scope, now))
+      .filter((r) => r.relationship.cooling !== null)
+      .filter((r) => r.relationship.closeness !== "distant" && r.relationship.closeness !== "do_not_suggest")
+      .map((r) => ({
+        id: r.id,
+        why: r.relationship.coolingExplanation ?? "",
+        strengthThen: scoreRelationship(r.interactions, r.relationship.cooling?.lastContact ?? now).score,
+      }))
+      .sort((a, b) => b.strengthThen - a.strengthThen || a.id.localeCompare(b.id))
+      .slice(0, limit);
+    const summaries = await this.summaries(
+      scope,
+      ranked.map((r) => r.id),
+    );
+    return ranked.flatMap((r) => {
+      const summary = summaries.find((x) => x.id === r.id);
+      return summary ? [{ ...summary, strengthThen: r.strengthThen, why: r.why }] : [];
+    });
+  }
+
+  /** Mark someone close, distant, or not to be suggested; null clears it. */
+  async setCloseness(scope: Scope, personId: string, closeness: Closeness | null): Promise<void> {
+    await this.updatePerson(scope, personId, "closeness", closeness, { closeness });
+  }
+
+  /** Pin a score from 0 to 100 that the formula will not override; null unpins. */
+  async pinScore(scope: Scope, personId: string, score: number | null): Promise<void> {
+    if (score !== null && (!Number.isInteger(score) || score < 0 || score > 100)) {
+      throw new Error("A pinned score is a whole number from 0 to 100");
+    }
+    await this.updatePerson(scope, personId, "pinned_score", score, { pinnedScore: score });
+  }
+
+  private async updatePerson(
+    scope: Scope,
+    personId: string,
+    column: "closeness" | "pinned_score",
+    value: unknown,
+    eventData: unknown,
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const id = await this.resolvePersonId(tx, scope, personId);
+      if (!id) throw new Error(`No person ${personId}`);
+      await tx.run(`UPDATE people SET ${column} = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND owner_id = ?`, [
+        value,
+        this.now(),
+        id,
+        scope.tenantId,
+        scope.ownerId,
+      ]);
+      await this.event(tx, scope, `person_${column}`, id, eventData);
+    });
+  }
+
+  // Tags.
+
+  /** Tag a person. Tags are case-insensitive: "Investor" and "investor" are one tag. */
+  async tag(scope: Scope, personId: string, name: string): Promise<{ tag: string; added: boolean }> {
+    const tagName = name.trim().replace(/\s+/g, " ");
+    const key = tagName.toLowerCase();
+    if (key === "") throw new Error("A tag needs a name");
+    const s = [scope.tenantId, scope.ownerId];
+    return this.db.transaction(async (tx) => {
+      const id = await this.resolvePersonId(tx, scope, personId);
+      if (!id) throw new Error(`No person ${personId}`);
+      await tx.run(
+        "INSERT INTO tags (id, tenant_id, owner_id, name, key, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, owner_id, key) DO NOTHING",
+        [this.id(), ...s, tagName, key, this.now()],
+      );
+      const [tag] = await tx.all<{ id: string; name: string }>(
+        "SELECT id, name FROM tags WHERE tenant_id = ? AND owner_id = ? AND key = ?",
+        [...s, key],
+      );
+      if (!tag) throw new Error("unreachable: tag just inserted");
+      const [already] = await tx.all(
+        "SELECT 1 AS one FROM person_tags WHERE person_id = ? AND tag_id = ? AND tenant_id = ? AND owner_id = ?",
+        [id, tag.id, ...s],
+      );
+      if (already) return { tag: tag.name, added: false };
+      await tx.run(
+        "INSERT INTO person_tags (id, tenant_id, owner_id, person_id, origin_person_id, tag_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [this.id(), ...s, id, id, tag.id, this.now()],
+      );
+      await this.event(tx, scope, "tagged", id, { tag: tag.name });
+      return { tag: tag.name, added: true };
+    });
+  }
+
+  async untag(scope: Scope, personId: string, name: string): Promise<boolean> {
+    const s = [scope.tenantId, scope.ownerId];
+    return this.db.transaction(async (tx) => {
+      const id = await this.resolvePersonId(tx, scope, personId);
+      if (!id) throw new Error(`No person ${personId}`);
+      const removed = await tx.all(
+        `DELETE FROM person_tags WHERE person_id = ? AND tenant_id = ? AND owner_id = ?
+           AND tag_id IN (SELECT id FROM tags WHERE key = ? AND tenant_id = ? AND owner_id = ?) RETURNING id`,
+        [id, ...s, name.trim().replace(/\s+/g, " ").toLowerCase(), ...s],
+      );
+      if (removed.length > 0) await this.event(tx, scope, "untagged", id, { tag: name });
+      return removed.length > 0;
+    });
+  }
+
+  /** Every tag in use, with how many people carry it. */
+  async tags(scope: Scope): Promise<{ name: string; people: number }[]> {
+    const rows = await this.db.all<{ name: string; count: number }>(
+      `SELECT t.name, COUNT(DISTINCT pt.person_id) AS count FROM tags t JOIN person_tags pt ON pt.tag_id = t.id
+       WHERE t.tenant_id = ? AND t.owner_id = ? GROUP BY t.id, t.name ORDER BY t.name`,
+      [scope.tenantId, scope.ownerId],
+    );
+    return rows.map((r) => ({ name: r.name, people: Number(r.count) }));
+  }
+
+  async peopleTagged(scope: Scope, name: string): Promise<PersonSummary[]> {
+    const rows = await this.db.all<{ id: string }>(
+      `SELECT DISTINCT p.id, p.display_name FROM people p
+       JOIN person_tags pt ON pt.person_id = p.id JOIN tags t ON t.id = pt.tag_id
+       WHERE p.tenant_id = ? AND p.owner_id = ? AND p.merged_into IS NULL AND t.key = ?
+       ORDER BY p.display_name, p.id`,
+      [scope.tenantId, scope.ownerId, name.trim().replace(/\s+/g, " ").toLowerCase()],
+    );
+    return this.summaries(
+      scope,
+      rows.map((r) => r.id),
+    );
+  }
+
+  // Reviewing what was captured.
+
+  /** Facts waiting for review: captured from conversation, or suggested from elsewhere. Newest first. */
+  async factsToReview(scope: Scope, limit = 100): Promise<ReviewItem[]> {
+    const rows = await this.db.all<Row>(
+      `SELECT f.id, f.person_id, p.display_name, f.kind, f.value, f.status, f.source_kind, f.source_ref, f.quote, f.created_at
+       FROM facts f JOIN people p ON p.id = f.person_id
+       WHERE f.tenant_id = ? AND f.owner_id = ? AND f.status IN ('captured', 'suggested')
+       ORDER BY f.created_at DESC, f.id DESC LIMIT ?`,
+      [scope.tenantId, scope.ownerId, limit],
+    );
+    return rows.map((r) => ({
+      factId: String(r.id),
+      personId: String(r.person_id),
+      personName: (r.display_name as string | null) ?? null,
+      kind: r.kind as FactKind,
+      value: String(r.value),
+      status: r.status as FactStatus,
+      source: { kind: r.source_kind as FactSourceKind, ref: (r.source_ref as string | null) ?? null },
+      quote: (r.quote as string | null) ?? null,
+      createdAt: Number(r.created_at),
+    }));
   }
 
   /** Every live person, in full: for export. */
@@ -927,4 +1435,18 @@ function sameIdentifier(kind: string, raw: string, value: string): boolean {
     return value.replace(/\D/g, "") === digits;
   }
   return true;
+}
+
+function emptyRelationship(): Relationship {
+  const computed = scoreRelationship([], 0);
+  return {
+    score: 0,
+    pinned: false,
+    computed,
+    explanation: explainScore(computed),
+    closeness: null,
+    cooling: null,
+    coolingExplanation: null,
+    nextMeeting: null,
+  };
 }

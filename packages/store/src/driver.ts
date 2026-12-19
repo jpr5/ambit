@@ -100,6 +100,9 @@ const BIGINT_COLUMNS: ReadonlySet<string> = new Set([
   "record_count",
   "version",
   "count",
+  "at",
+  "last_synced_at",
+  "pinned_score",
 ]);
 
 type BunSql = InstanceType<typeof SQL>;
