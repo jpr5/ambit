@@ -78,10 +78,17 @@ describe("the tools", () => {
       "facts_to_review",
       "upcoming_meetings",
       "meeting_brief",
+      "mail_coverage",
     ]);
     expect(
       by((a) => a.readOnlyHint === false && a.destructiveHint === false),
-    ).toEqual(["remember_fact", "add_note", "tag_person", "set_closeness"]);
+    ).toEqual([
+      "remember_fact",
+      "add_note",
+      "tag_person",
+      "set_closeness",
+      "record_mail_and_meetings",
+    ]);
     expect(by((a) => a.destructiveHint === true)).toEqual(["forget_fact"]);
     for (const tool of tools) expect(tool.inputSchema.type).toBe("object");
     const remember = tools.find((t) => t.name === "remember_fact");
@@ -334,5 +341,185 @@ describe("meetings", () => {
     expect(
       (await env.call("meeting_brief", { meeting_id: "nope" })).isError,
     ).toBe(true);
+  });
+});
+
+describe("mail and calendar read through the client's own connectors", () => {
+  const DAY = 86_400_000;
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  test("the client passes who, when and subject; Ambit applies the same rules as its own sync", async () => {
+    const env = await connect(["vcard/apple-3.0.vcf"]);
+    const now = Date.now();
+    const result = await env.call("record_mail_and_meetings", {
+      account: "Me@Example.com",
+      messages: [
+        {
+          id: "m1",
+          date: iso(now - 3 * DAY),
+          from: "Me <me@example.com>",
+          to: "Robin Hale <robin@example.net>",
+          subject: "Intro",
+          labels: ["SENT"],
+        },
+        {
+          id: "m2",
+          date: iso(now - 2 * DAY),
+          from: "Robin Hale <robin@example.net>",
+          to: "me@example.com",
+          subject: "Re: Intro",
+        },
+        {
+          id: "m3",
+          date: iso(now - 2 * DAY),
+          from: "Stranger <stranger@example.com>",
+          to: "me@example.com",
+        },
+        {
+          id: "m4",
+          date: iso(now - 1 * DAY),
+          from: "Weekly <weekly@example.com>",
+          to: "me@example.com",
+          list: true,
+        },
+        {
+          id: "m5",
+          date: iso(now - 1 * DAY),
+          from: "shop@example.com",
+          to: "me@example.com",
+          labels: ["category_promotions"],
+        },
+        {
+          id: "m6",
+          date: "sometime",
+          from: "sam@example.org",
+          to: "me@example.com",
+        },
+      ],
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      added: 2,
+      newPeople: 1,
+      unknownSkipped: 1,
+      skipped: {
+        "mailing list": 1,
+        "promotions, social or updates": 1,
+        "date not readable": 1,
+      },
+    });
+    expect(result.content[0]?.text).toContain(
+      "2 new interactions, 1 people added",
+    );
+    expect(
+      (await env.store.searchPeople(env.scope, "Robin")).map((p) => p.name),
+    ).toEqual(["Robin Hale"]);
+
+    // The same messages again: nothing doubles.
+    const again = await env.call("record_mail_and_meetings", {
+      account: "me@example.com",
+      messages: [
+        {
+          id: "m1",
+          date: iso(now - 3 * DAY),
+          from: "me@example.com",
+          to: "robin@example.net",
+          labels: ["SENT"],
+        },
+      ],
+    });
+    expect(again.structuredContent).toMatchObject({ added: 0, newPeople: 0 });
+
+    const [connection] = await env.store.connections(env.scope);
+    expect(connection).toMatchObject({
+      provider: "claude",
+      account: "me@example.com",
+    });
+  });
+
+  test("a calendar window replaces what was recorded in it, so a cancelled meeting goes", async () => {
+    const env = await connect(["vcard/apple-3.0.vcf"]);
+    const now = Date.now();
+    const window = { from: iso(now - 7 * DAY), to: iso(now + 14 * DAY) };
+    const planning = {
+      id: "e1",
+      start: iso(now + 3 * DAY),
+      title: "Planning",
+      attendees: [
+        { email: "sam@example.org", name: "Sam Rivera", response: "accepted" },
+      ],
+    };
+    const first = await env.call("record_mail_and_meetings", {
+      account: "me@example.com",
+      events: [
+        planning,
+        { id: "e2", all_day: true, title: "Holiday", attendees: [] },
+      ],
+      calendar_window: window,
+    });
+    expect(first.structuredContent).toMatchObject({
+      added: 1,
+      skipped: { "all-day": 1 },
+    });
+    const [sam] = await env.store.searchPeople(env.scope, "Sam Rivera");
+    expect(
+      (await env.store.relationship(env.scope, sam?.id ?? ""))?.nextMeeting
+        ?.subject,
+    ).toBe("Planning");
+
+    const cancelled = await env.call("record_mail_and_meetings", {
+      account: "me@example.com",
+      events: [{ ...planning, status: "cancelled" }],
+      calendar_window: window,
+    });
+    expect(cancelled.structuredContent).toMatchObject({
+      replaced: 1,
+      added: 0,
+      skipped: { cancelled: 1 },
+    });
+    expect(
+      (await env.store.relationship(env.scope, sam?.id ?? ""))?.nextMeeting,
+    ).toBeNull();
+
+    const bad = await env.call("record_mail_and_meetings", {
+      account: "me@example.com",
+      events: [],
+      calendar_window: { from: window.to, to: window.from },
+    });
+    expect(bad.isError).toBe(true);
+  });
+
+  test("coverage says what is read and what to read next, and the catch-up prompt says how", async () => {
+    const env = await connect([]);
+    expect((await env.call("mail_coverage")).content[0]?.text).toStartWith(
+      "Nothing read through a connector yet.",
+    );
+    const now = Date.now();
+    await env.call("record_mail_and_meetings", {
+      account: "me@example.com",
+      messages: [
+        {
+          id: "m1",
+          date: iso(now - 40 * DAY),
+          from: "me@example.com",
+          to: "ada@example.com",
+          labels: ["SENT"],
+        },
+      ],
+    });
+    const coverage = await env.call("mail_coverage", {
+      account: "me@example.com",
+    });
+    const text = coverage.content[0]?.text ?? "";
+    expect(text).toContain("me@example.com: 1 messages");
+    expect(text).toContain("Mail: catch up from");
+    expect(text).toContain("Mail: go further back");
+    expect(text).toContain("Calendar: read");
+
+    const prompt = await env.client.getPrompt({ name: "catch_up" });
+    const body = prompt.messages[0]?.content;
+    expect(body && "text" in body ? body.text : "").toContain(
+      "Never read or pass a message body",
+    );
   });
 });

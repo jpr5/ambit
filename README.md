@@ -14,7 +14,9 @@ lives in one SQLite file you own.
   sends after December 20, 2026), and Google Contacts and Outlook CSV. Ambit recognises the format.
 - **Match** the same person across sources, and say why: same email, same LinkedIn profile, same name
   at the same company. Merges can be split again. [How matching works](docs/matching.md).
-- **Sync** Gmail and Google Calendar, or Microsoft 365 and Outlook.com, with your own app: who you write to, who
+- **Learn from mail and calendar** with no setup through Claude's Gmail, Google Calendar and
+  Microsoft 365 connectors, or with Ambit's own background sync of Gmail and Google Calendar, or
+  Microsoft 365 and Outlook.com: who you write to, who
   writes back, who you meet. Never a message body. [What it reads and how](docs/sync.md).
 - **Score** each relationship from recent, frequent, two-way contact, say what each score rests on,
   and suggest people who have gone quiet. Pin a score or say someone is never to be suggested.
@@ -63,10 +65,12 @@ or `AMBIT_DB` points.
 
 Ambit's MCP server gives your AI client tools to read your network: `search_people`, `get_person`,
 `people_at_company`, `network_summary`, `strongest_relationships`, `reconnect_suggestions`,
-`people_tagged`, `facts_to_review`, `upcoming_meetings` and `meeting_brief`. It also gives it a few tools that write, each marked as such
+`people_tagged`, `facts_to_review`, `upcoming_meetings`, `meeting_brief` and `mail_coverage`. It also gives it a few tools that write, each marked as such
 for your client: `remember_fact`, `add_note`, `tag_person` and `set_closeness`, which only add and
 hold what they add as captured for you to review, and `forget_fact`, which a client should ask you
-about first. While it runs, connected accounts sync in the background.
+about first. With `record_mail_and_meetings` and the `catch_up` prompt, Claude can keep Ambit current
+from your mail and calendar through its own connectors. While it runs, accounts connected to
+Ambit's own sync update in the background.
 
 **Claude Desktop, as an extension:** build the bundle for your computer and open it with Claude
 Desktop (or drag it onto **Settings → Extensions**):

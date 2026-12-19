@@ -1389,6 +1389,63 @@ export class AmbitStore {
     return deleted.length;
   }
 
+  /**
+   * Drop this source's interactions of one kind in a window, so the window can be recorded again as
+   * it now stands: a calendar read again shows moved and cancelled meetings as they are.
+   */
+  async forgetInteractionsBetween(
+    scope: Scope,
+    sourceId: string,
+    kind: Interaction["kind"],
+    from: number,
+    to: number,
+  ): Promise<number> {
+    const deleted = await this.db.all(
+      "DELETE FROM interactions WHERE source_id = ? AND kind = ? AND at >= ? AND at < ? AND tenant_id = ? AND owner_id = ? RETURNING id",
+      [sourceId, kind, from, to, scope.tenantId, scope.ownerId],
+    );
+    return deleted.length;
+  }
+
+  /** What a source holds of each kind: how many, the earliest and the latest. */
+  async interactionCoverage(
+    scope: Scope,
+    sourceId: string,
+  ): Promise<
+    Record<
+      Interaction["kind"],
+      { count: number; earliest: number | null; latest: number | null }
+    >
+  > {
+    const rows = await this.db.all<{
+      kind: Interaction["kind"];
+      count: number;
+      earliest: number | null;
+      latest: number | null;
+    }>(
+      `SELECT kind, COUNT(DISTINCT external_id) AS count, MIN(at) AS earliest, MAX(at) AS latest FROM interactions
+       WHERE source_id = ? AND tenant_id = ? AND owner_id = ? GROUP BY kind`,
+      [sourceId, scope.tenantId, scope.ownerId],
+    );
+    type Span = {
+      count: number;
+      earliest: number | null;
+      latest: number | null;
+    };
+    const coverage: Record<Interaction["kind"], Span> = {
+      email: { count: 0, earliest: null, latest: null },
+      meeting: { count: 0, earliest: null, latest: null },
+    };
+    for (const row of rows) {
+      coverage[row.kind] = {
+        count: Number(row.count),
+        earliest: row.earliest === null ? null : Number(row.earliest),
+        latest: row.latest === null ? null : Number(row.latest),
+      };
+    }
+    return coverage;
+  }
+
   // Relationships: scores, closeness, going cold.
 
   private async interactionRows(

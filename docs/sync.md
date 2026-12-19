@@ -1,16 +1,44 @@
 # Syncing mail and calendar
 
 Ambit learns who you are in touch with from your mail and calendar: Gmail and Google Calendar, or
-Microsoft 365 and Outlook.com. It reads **headers and events
-only**: who wrote to whom, when, with what subject, and who came to which meeting. It never reads a
-message body or an attachment, and Google's permission for it (`gmail.metadata`) doesn't allow
-that anyway.
+Microsoft 365 and Outlook.com. It keeps **headers and events
+only**: who wrote to whom, when, with what subject, and who came to which meeting. It never stores a
+message body or an attachment.
+
+There are two ways to connect, and you can use both.
+
+## The easy way: through Claude's connectors
+
+If you use Ambit from Claude and have Claude's **Gmail**, **Google Calendar** or **Microsoft 365**
+connector switched on, there is nothing to set up. Ask Claude to catch Ambit up from your mail and
+calendar (in Claude Desktop, the **Catch up from my mail and calendar** prompt does it). Claude reads
+through its own connector and hands Ambit only who wrote to whom, when, and the subject, and who came
+to which meeting. Ambit applies the same rules as its own sync (below), and `mail_coverage` tells
+Claude what is already read and what to read next, a month at a time, until a year is covered.
+
+To stay current, ask again now and then, or set up a scheduled task in Claude to do it daily.
+
+What to know:
+
+- **Claude reads the mail.** The connector can read whole messages; Ambit asks Claude to pass only
+  the sender, recipients, date and subject, and stores nothing else, but the reading happens in
+  Claude, as with anything you ask Claude to look at.
+- **It runs while Claude works**, in a chat or a scheduled task, and uses your Claude plan's usage.
+  A year of a busy mailbox takes a while; recent months come first.
+- Ambit registers no app and holds no sign-in token for this.
+
+## Ambit's own sync
+
+Ambit can also read your mail and calendar itself, in the background, from your computer straight
+to Google or Microsoft: headers only, enforced by the permission it asks for, a whole year in
+minutes, and nothing through Claude. For now this needs your own Google or Microsoft app, below; a
+one-click version is planned.
 
 Everything it learns goes into your Ambit database on your computer. The sign-in token stays in
 your operating system's keychain (Keychain on macOS, Credential Manager on Windows, the Secret
 Service on Linux), never in the database.
 
-## Connecting Google
+### Connecting Google
 
 Ambit signs in with **your own** Google OAuth client, so your data never goes through anyone
 else's Google project. Setting one up takes about five minutes:
@@ -40,7 +68,7 @@ The scopes Ambit asks for are `openid email` (to know which account signed in),
 `gmail.metadata` and `calendar.readonly`. The sign-in uses the loopback flow with PKCE that Google
 documents for desktop apps.
 
-## Connecting Microsoft 365 or Outlook.com
+### Connecting Microsoft 365 or Outlook.com
 
 Ambit signs in with **your own** Microsoft Entra app, as a public client with PKCE: there is no
 secret to keep. Registering one takes about five minutes:
@@ -73,7 +101,7 @@ Ambit reads the year again, and nothing is counted twice.
 back its own access, so to take it back as well, remove the app at
 [myaccount.microsoft.com](https://myaccount.microsoft.com) (Apps and services).
 
-## What counts
+## What counts (both ways)
 
 The rules live in `packages/core/src/mail.ts` and are the same everywhere Ambit runs.
 
@@ -88,7 +116,7 @@ The rules live in `packages/core/src/mail.ts` and are the same everywhere Ambit 
   cancelled and all-day events, meetings you declined, and meetings of more than 15 people are left
   out. Meetings in the next two weeks become each person's "next meeting".
 
-## How a sync runs
+## How Ambit's own sync runs
 
 The first sync reads your calendar, then a year of **sent** mail, then all mail. Your own mail goes
 first so that a reply is matched to the person your mail added. It saves its place after every

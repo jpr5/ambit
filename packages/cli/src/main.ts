@@ -215,7 +215,10 @@ async function syncAll(
   quiet = false,
 ): Promise<number> {
   const accounts = (await store.connections(scope)).filter(
-    (c) => c.status !== "disconnected",
+    // Mailboxes read through the AI client's connectors are kept up by the client, not here.
+    (c) =>
+      c.status !== "disconnected" &&
+      (c.provider === "google" || c.provider === "microsoft"),
   );
   let failed = 0;
   for (const connection of accounts) {
@@ -244,7 +247,11 @@ function connectionLine(c: Connection): string {
   const when = c.lastSyncedAt
     ? `last synced ${new Date(c.lastSyncedAt).toISOString().slice(0, 16).replace("T", " ")}`
     : "not synced yet";
-  return `${c.account} (${c.provider}): ${c.status}, ${when}${c.lastError ? `. ${c.lastError}` : ""}`;
+  const how =
+    c.provider === "claude"
+      ? "read through your AI client's connectors"
+      : c.provider;
+  return `${c.account} (${how}): ${c.status}, ${when}${c.lastError ? `. ${c.lastError}` : ""}`;
 }
 
 const CLOSENESS: Record<string, Closeness | null> = {

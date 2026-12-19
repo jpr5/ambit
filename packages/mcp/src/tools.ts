@@ -21,6 +21,7 @@ import type {
   UpcomingMeeting,
 } from "@ambit/store";
 import { z } from "zod";
+import { VIA_CLAUDE_TOOLS } from "./via-claude";
 
 export type ToolContext = { store: AmbitStore; scope: Scope };
 
@@ -798,3 +799,6 @@ export const TOOLS: Tool[] = [
     },
   },
 ];
+
+// Mail and calendar read through the AI client's own connectors.
+TOOLS.push(...VIA_CLAUDE_TOOLS);

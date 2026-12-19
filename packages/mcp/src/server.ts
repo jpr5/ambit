@@ -11,9 +11,10 @@ import {
   type ToolResult,
   TOOLS,
 } from "./tools";
+import { CATCH_UP } from "./via-claude";
 
 const INSTRUCTIONS =
-  "Ambit holds the user's own network of contacts: who they know, where those people work, how the user knows them, how often they are in touch, and facts such as birthdays. Use search_people or people_at_company to find people, then get_person for one person's details and where each detail came from; strongest_relationships and reconnect_suggestions for who they are close to and who has gone quiet. When the user tells you something about a person they know (a birthday, a child's name, a move, a new job), save it with remember_fact, quoting their words; when they say something is wrong, forget_fact. Save only what the user said, never your own guesses. What you save is held as captured until they confirm it. Everything here is the user's private data: use it to answer them, and do not share it elsewhere without being asked.";
+  "Ambit holds the user's own network of contacts: who they know, where those people work, how the user knows them, how often they are in touch, and facts such as birthdays. Use search_people or people_at_company to find people, then get_person for one person's details and where each detail came from; strongest_relationships and reconnect_suggestions for who they are close to and who has gone quiet. When the user tells you something about a person they know (a birthday, a child's name, a move, a new job), save it with remember_fact, quoting their words; when they say something is wrong, forget_fact. Save only what the user said, never your own guesses. What you save is held as captured until they confirm it. If you can read the user's Gmail, Google Calendar or Microsoft 365 through a connector, you can keep Ambit current: call mail_coverage, then pass who, when and subject (never bodies) to record_mail_and_meetings; the catch_up prompt has the steps. Everything here is the user's private data: use it to answer them, and do not share it elsewhere without being asked.";
 
 export type ServerInfo = { name: string; version: string };
 
@@ -58,6 +59,22 @@ export function createServer(ctx: ToolContext, info: ServerInfo): McpServer {
       },
     );
   }
+  server.registerPrompt(
+    "catch_up",
+    {
+      title: "Catch up from my mail and calendar",
+      description:
+        "Read the user's mail and calendar through your Gmail, Google Calendar or Microsoft 365 connector and give Ambit who, when and subject, so it knows who they are in touch with.",
+    },
+    () => ({
+      messages: [
+        {
+          role: "user" as const,
+          content: { type: "text" as const, text: CATCH_UP },
+        },
+      ],
+    }),
+  );
   return server;
 }
 
