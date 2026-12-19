@@ -137,8 +137,18 @@ export async function disconnectGoogle(
   options: { forget?: boolean } = {},
 ): Promise<{ forgotten: number }> {
   const names = secretNames(connection.account);
-  const refreshToken = await secrets.get(names.refreshToken);
-  if (refreshToken) await revokeToken(refreshToken, endpointsOf(connection));
+  const [refreshToken, clientSecret] = await Promise.all([
+    secrets.get(names.refreshToken),
+    secrets.get(names.clientSecret),
+  ]);
+  const clientId = connection.settings.clientId;
+  if (refreshToken && clientSecret && typeof clientId === "string") {
+    await revokeToken(
+      refreshToken,
+      { clientId, clientSecret },
+      endpointsOf(connection),
+    );
+  }
   await secrets.delete(names.refreshToken);
   await secrets.delete(names.clientSecret);
   return store.disconnect(scope, connection.id, options);

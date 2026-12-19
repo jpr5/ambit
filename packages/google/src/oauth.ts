@@ -4,7 +4,11 @@
  * sends the browser back to a server Ambit runs on 127.0.0.1 for a moment, and Ambit trades the
  * code for tokens. The person brings their own OAuth client ("Desktop app" type), so nothing goes
  * through anyone else's project.
+ *
+ * The OAuth itself is oauth4webapi's: PKCE, the state check, the token requests, the ID token's
+ * claims and revocation. What is ours is the loopback server and what Google asks for.
  */
+import * as oauth from "oauth4webapi";
 
 export const GOOGLE_SCOPES = [
   "openid",
@@ -15,6 +19,8 @@ export const GOOGLE_SCOPES = [
 ] as const;
 
 export type GoogleEndpoints = {
+  /** The ID token's `iss`. */
+  issuer: string;
   authorize: string;
   token: string;
   revoke: string;
@@ -23,6 +29,7 @@ export type GoogleEndpoints = {
 };
 
 export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
+  issuer: "https://accounts.google.com",
   authorize: "https://accounts.google.com/o/oauth2/v2/auth",
   token: "https://oauth2.googleapis.com/token",
   revoke: "https://oauth2.googleapis.com/revoke",
@@ -52,74 +59,54 @@ export class GoogleAuthError extends Error {
   }
 }
 
-function base64url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
-function randomToken(bytes = 32): string {
-  return base64url(crypto.getRandomValues(new Uint8Array(bytes)));
-}
-
-async function challengeFor(verifier: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(verifier),
-  );
-  return base64url(new Uint8Array(digest));
-}
-
-/** The email claim from an ID token. The token came straight from Google over TLS, so it is read, not verified. */
-function emailFromIdToken(idToken: unknown): string | null {
-  if (typeof idToken !== "string") return null;
-  const payload = idToken.split(".")[1];
-  if (!payload) return null;
-  try {
-    const json = JSON.parse(
-      atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
-    );
-    return typeof json.email === "string" ? json.email.toLowerCase() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function tokenRequest(
-  endpoints: GoogleEndpoints,
-  body: Record<string, string>,
-  now: number,
-): Promise<Tokens> {
-  const response = await fetch(endpoints.token, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(body),
-  });
-  const json = (await response.json().catch(() => ({}))) as Record<
-    string,
-    unknown
-  >;
-  if (!response.ok) {
-    const code = typeof json.error === "string" ? json.error : null;
-    const description =
-      typeof json.error_description === "string"
-        ? `: ${json.error_description}`
-        : "";
-    throw new GoogleAuthError(
-      `Google refused the sign-in (${code ?? response.status})${description}`,
-      code,
-    );
-  }
+function authServer(endpoints: GoogleEndpoints): oauth.AuthorizationServer {
   return {
-    accessToken: String(json.access_token),
-    expiresAt: now + Number(json.expires_in ?? 3600) * 1000,
-    refreshToken:
-      typeof json.refresh_token === "string" ? json.refresh_token : null,
-    email: emailFromIdToken(json.id_token),
-    scopes: typeof json.scope === "string" ? json.scope.split(" ") : [],
+    issuer: endpoints.issuer,
+    authorization_endpoint: endpoints.authorize,
+    token_endpoint: endpoints.token,
+    revocation_endpoint: endpoints.revoke,
+  };
+}
+
+/** Plain HTTP only to this computer: a local stand-in for Google in tests. Everything else is HTTPS. */
+function requestOptions(endpoints: GoogleEndpoints) {
+  const urls = [endpoints.token, endpoints.revoke].map((u) => new URL(u));
+  const plain = urls.filter((u) => u.protocol === "http:");
+  const local = plain.every(
+    (u) => u.hostname === "127.0.0.1" || u.hostname === "localhost",
+  );
+  return plain.length > 0 && local
+    ? { [oauth.allowInsecureRequests]: true }
+    : {};
+}
+
+function authError(e: unknown): GoogleAuthError {
+  if (e instanceof GoogleAuthError) return e;
+  if (
+    e instanceof oauth.ResponseBodyError ||
+    e instanceof oauth.AuthorizationResponseError
+  ) {
+    const description = e.error_description ? `: ${e.error_description}` : "";
+    return new GoogleAuthError(
+      `Google refused the sign-in (${e.error})${description}`,
+      e.error,
+    );
+  }
+  return new GoogleAuthError(
+    `Google sign-in failed: ${e instanceof Error ? e.message : String(e)}`,
+    null,
+  );
+}
+
+function toTokens(result: oauth.TokenEndpointResponse, now: number): Tokens {
+  const claims = oauth.getValidatedIdTokenClaims(result);
+  return {
+    accessToken: result.access_token,
+    expiresAt: now + (result.expires_in ?? 3600) * 1000,
+    refreshToken: result.refresh_token ?? null,
+    email:
+      typeof claims?.email === "string" ? claims.email.toLowerCase() : null,
+    scopes: typeof result.scope === "string" ? result.scope.split(" ") : [],
   };
 }
 
@@ -152,9 +139,12 @@ export async function startSignIn(
 ): Promise<SignIn> {
   const endpoints = options.endpoints ?? GOOGLE_ENDPOINTS;
   const now = options.now ?? Date.now;
-  const verifier = randomToken(48);
-  const challenge = await challengeFor(verifier);
-  const state = randomToken(16);
+  const as = authServer(endpoints);
+  const oauthClient: oauth.Client = { client_id: client.clientId };
+  const clientAuth = oauth.ClientSecretPost(client.clientSecret);
+  const verifier = oauth.generateRandomCodeVerifier();
+  const challenge = await oauth.calculatePKCECodeChallenge(verifier);
+  const state = oauth.generateRandomState();
   let settle!: { resolve: (t: Tokens) => void; reject: (e: Error) => void };
   const tokens = new Promise<Tokens>((resolve, reject) => {
     settle = { resolve, reject };
@@ -183,24 +173,23 @@ export async function startSignIn(
         );
       }
       done = true;
-      const error = url.searchParams.get("error");
-      const code = url.searchParams.get("code");
       try {
-        if (error || !code)
-          throw new GoogleAuthError(
-            `Google sign-in did not finish (${error ?? "no code"})`,
-            error,
-          );
-        const result = await tokenRequest(
-          endpoints,
-          {
-            grant_type: "authorization_code",
-            code,
-            code_verifier: verifier,
-            client_id: client.clientId,
-            client_secret: client.clientSecret,
-            redirect_uri: redirectUri,
-          },
+        const params = oauth.validateAuthResponse(as, oauthClient, url, state);
+        const response = await oauth.authorizationCodeGrantRequest(
+          as,
+          oauthClient,
+          clientAuth,
+          params,
+          redirectUri,
+          verifier,
+          requestOptions(endpoints),
+        );
+        const result = toTokens(
+          await oauth.processAuthorizationCodeResponse(
+            as,
+            oauthClient,
+            response,
+          ),
           now(),
         );
         settle.resolve(result);
@@ -214,7 +203,7 @@ export async function startSignIn(
           },
         );
       } catch (e) {
-        settle.reject(e instanceof Error ? e : new Error(String(e)));
+        settle.reject(authError(e));
         return new Response(
           PAGE(
             "Ambit is not connected",
@@ -276,31 +265,47 @@ export async function startSignIn(
 }
 
 /** A fresh access token from a refresh token. Google may also hand back a new refresh token. */
-export function refreshAccessToken(
+export async function refreshAccessToken(
   client: OAuthClient,
   refreshToken: string,
   options: { endpoints?: GoogleEndpoints; now?: () => number } = {},
 ): Promise<Tokens> {
-  return tokenRequest(
-    options.endpoints ?? GOOGLE_ENDPOINTS,
-    {
-      grant_type: "refresh_token",
-      refresh_token: refreshToken,
-      client_id: client.clientId,
-      client_secret: client.clientSecret,
-    },
-    (options.now ?? Date.now)(),
-  );
+  const endpoints = options.endpoints ?? GOOGLE_ENDPOINTS;
+  const as = authServer(endpoints);
+  const oauthClient: oauth.Client = { client_id: client.clientId };
+  try {
+    const response = await oauth.refreshTokenGrantRequest(
+      as,
+      oauthClient,
+      oauth.ClientSecretPost(client.clientSecret),
+      refreshToken,
+      requestOptions(endpoints),
+    );
+    return toTokens(
+      await oauth.processRefreshTokenResponse(as, oauthClient, response),
+      (options.now ?? Date.now)(),
+    );
+  } catch (e) {
+    throw authError(e);
+  }
 }
 
 /** Tell Google to forget Ambit's access. Best effort: a token already gone is fine. */
 export async function revokeToken(
   token: string,
+  client: OAuthClient,
   endpoints: GoogleEndpoints = GOOGLE_ENDPOINTS,
 ): Promise<void> {
-  await fetch(endpoints.revoke, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ token }),
-  }).catch(() => undefined);
+  try {
+    const response = await oauth.revocationRequest(
+      authServer(endpoints),
+      { client_id: client.clientId },
+      oauth.ClientSecretPost(client.clientSecret),
+      token,
+      requestOptions(endpoints),
+    );
+    await oauth.processRevocationResponse(response);
+  } catch {
+    // Already revoked, or Google unreachable: the keychain entry goes either way.
+  }
 }

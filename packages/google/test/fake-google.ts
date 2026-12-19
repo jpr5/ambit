@@ -74,6 +74,8 @@ export function fakeGoogle(
       status,
     );
 
+  // Where this server listens; set once it has a port, read by the handler for the ID token's `iss`.
+  let base = "";
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -141,7 +143,19 @@ export function fakeGoogle(
           const refresh = `refresh-${++counter}`;
           refreshTokens.add(refresh);
           accessTokens.add(access);
-          const idToken = `${b64url('{"alg":"none"}')}.${b64url(JSON.stringify({ email, email_verified: true }))}.sig`;
+          // Signed as Google signs them (RS256). Ambit checks the claims, not the signature: the token
+          // comes straight from the token endpoint over TLS, as OpenID Connect allows.
+          const iat = Math.floor(Date.now() / 1000);
+          const claims = {
+            iss: base,
+            aud: client.id,
+            sub: "1000001",
+            email,
+            email_verified: true,
+            iat,
+            exp: iat + 3600,
+          };
+          const idToken = `${b64url('{"alg":"RS256","typ":"JWT"}')}.${b64url(JSON.stringify(claims))}.c2lnbmF0dXJl`;
           return json({
             access_token: access,
             expires_in: 3599,
@@ -317,8 +331,9 @@ export function fakeGoogle(
     },
   });
 
-  const base = `http://127.0.0.1:${server.port}`;
+  base = `http://127.0.0.1:${server.port}`;
   const endpoints: GoogleEndpoints = {
+    issuer: base,
     authorize: `${base}/auth`,
     token: `${base}/token`,
     revoke: `${base}/revoke`,
