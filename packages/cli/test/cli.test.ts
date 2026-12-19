@@ -5,10 +5,11 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defaultDatabasePath } from "../src/paths";
 
-const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
-const FIXTURES = new URL("../../../fixtures/", import.meta.url).pathname;
+const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const FIXTURES = fileURLToPath(new URL("../../../fixtures/", import.meta.url));
 
 function freshDb(): string {
   return join(mkdtempSync(join(tmpdir(), "ambit-cli-")), "ambit.db");
@@ -134,8 +135,13 @@ describe("ambit", () => {
 describe("where the database lives", () => {
   test("AMBIT_DB wins; otherwise each system's app data folder", () => {
     expect(defaultDatabasePath({ AMBIT_DB: "/x/a.db" }, "linux", "/home/me")).toBe("/x/a.db");
-    expect(defaultDatabasePath({}, "darwin", "/Users/me")).toBe("/Users/me/Library/Application Support/Ambit/ambit.db");
-    expect(defaultDatabasePath({}, "linux", "/home/me")).toBe("/home/me/.local/share/ambit/ambit.db");
-    expect(defaultDatabasePath({ XDG_DATA_HOME: "/data" }, "linux", "/home/me")).toBe("/data/ambit/ambit.db");
+    expect(defaultDatabasePath({}, "darwin", "/Users/me")).toBe(
+      join("/Users/me", "Library", "Application Support", "Ambit", "ambit.db"),
+    );
+    expect(defaultDatabasePath({}, "linux", "/home/me")).toBe(join("/home/me", ".local", "share", "ambit", "ambit.db"));
+    expect(defaultDatabasePath({ XDG_DATA_HOME: "/data" }, "linux", "/home/me")).toBe(join("/data", "ambit", "ambit.db"));
+    expect(defaultDatabasePath({ APPDATA: "C:/Users/me/AppData/Roaming" }, "win32", "C:/Users/me")).toBe(
+      join("C:/Users/me/AppData/Roaming", "Ambit", "ambit.db"),
+    );
   });
 });

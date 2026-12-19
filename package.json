@@ -4,7 +4,9 @@
   "license": "Elastic-2.0",
   "type": "module",
   "packageManager": "bun@1.4.5",
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "format": "biome format --write .",
     "lint": "biome lint .",
@@ -15,6 +17,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@types/bun": "^1.3.3",
+    "@typescript/native": "npm:typescript@^7.0.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   }
 }

@@ -44,7 +44,7 @@ export function splitEscaped(value: string, separator: string): string[] {
 }
 
 /** Unescape a whole value: `\n`, `\,`, `\;` and `\\`. */
-function unescape(value: string): string {
+function unescapeValue(value: string): string {
   return splitEscaped(value, "\u0000").join("");
 }
 
@@ -116,7 +116,7 @@ function toRecord(cardNumber: number, properties: Property[]): ContactRecord {
   const record = emptyContact(`card ${cardNumber}`);
   const labels = new Map<string, string>();
   for (const p of properties) {
-    if (p.group && p.name === "X-ABLABEL") labels.set(p.group, appleLabel(unescape(p.value)));
+    if (p.group && p.name === "X-ABLABEL") labels.set(p.group, appleLabel(unescapeValue(p.value)));
   }
   const organizations: string[] = [];
   const titles: string[] = [];
@@ -130,7 +130,7 @@ function toRecord(cardNumber: number, properties: Property[]): ContactRecord {
     const value = p.value;
     switch (p.name) {
       case "FN":
-        record.displayName ??= unescape(value).trim() || null;
+        record.displayName ??= unescapeValue(value).trim() || null;
         break;
       case "N": {
         const [family = "", given = "", additional = ""] = splitEscaped(value, ";");
@@ -142,38 +142,38 @@ function toRecord(cardNumber: number, properties: Property[]): ContactRecord {
         break;
       }
       case "EMAIL":
-        record.emails.push(stripScheme(unescape(value).trim(), "mailto"));
+        record.emails.push(stripScheme(unescapeValue(value).trim(), "mailto"));
         break;
       case "TEL":
-        record.phones.push(stripScheme(unescape(value).trim(), "tel"));
+        record.phones.push(stripScheme(unescapeValue(value).trim(), "tel"));
         break;
       case "ORG":
         organizations.push((splitEscaped(value, ";")[0] ?? "").trim());
         break;
       case "TITLE":
-        titles.push(unescape(value).trim());
+        titles.push(unescapeValue(value).trim());
         break;
       case "URL":
       case "X-SOCIALPROFILE": {
-        const url = unescape(value).trim();
+        const url = unescapeValue(value).trim();
         if (!record.linkedinUrl && normalizeLinkedInUrl(url)) record.linkedinUrl = url;
         break;
       }
       case "BDAY":
-        fact("birthday", unescape(value));
+        fact("birthday", unescapeValue(value));
         break;
       case "ANNIVERSARY":
       case "X-ANNIVERSARY":
-        fact("anniversary", unescape(value));
+        fact("anniversary", unescapeValue(value));
         break;
       case "RELATED": {
         const relation = p.params.get("TYPE")?.[0] ?? "related";
-        fact("family", `${relation}: ${stripScheme(unescape(value), "text")}`);
+        fact("family", `${relation}: ${stripScheme(unescapeValue(value), "text")}`);
         break;
       }
       case "X-ABRELATEDNAMES": {
         const relation = (p.group && labels.get(p.group)) || "related";
-        fact("family", `${relation}: ${unescape(value)}`);
+        fact("family", `${relation}: ${unescapeValue(value)}`);
         break;
       }
       case "ADR": {
@@ -184,7 +184,7 @@ function toRecord(cardNumber: number, properties: Property[]): ContactRecord {
         break;
       }
       case "NOTE":
-        record.note = unescape(value).trim() || null;
+        record.note = unescapeValue(value).trim() || null;
         break;
     }
   }

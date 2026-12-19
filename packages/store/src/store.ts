@@ -21,7 +21,7 @@ import {
   type Scope,
   type StrongIdentifierKind,
   companyKey as toCompanyKey,
-  uuidv7,
+  uuidv7Generator,
   workDomain,
 } from "@ambit/core";
 import { type ContactFileFormat, importContactFile } from "@ambit/importers";
@@ -108,6 +108,7 @@ function likePattern(text: string): string {
 export class AmbitStore {
   private readonly now: Clock;
   private readonly random: RandomBytes;
+  private readonly nextId: () => string;
 
   private constructor(
     readonly db: SqlDriver,
@@ -120,6 +121,7 @@ export class AmbitStore {
         crypto.getRandomValues(bytes as Uint8Array<ArrayBuffer>);
         return bytes;
       });
+    this.nextId = uuidv7Generator(this.now, this.random);
   }
 
   /** Open a store on a driver, bringing its schema up to date. */
@@ -130,7 +132,7 @@ export class AmbitStore {
   }
 
   private id(): string {
-    return uuidv7(this.now, this.random);
+    return this.nextId();
   }
 
   private async migrate(): Promise<void> {

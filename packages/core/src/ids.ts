@@ -25,6 +25,36 @@ export function uuidv7(now: Clock, random: RandomBytes): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+/**
+ * A UUIDv7 maker whose IDs always sort in the order they were made, even many in one millisecond.
+ *
+ * RFC 9562's fixed-length counter (section 6.2, method 1): the 12 bits after the version hold a
+ * counter that starts at a random value below 2048 each new millisecond and counts up within it.
+ * If it runs out, the time is moved on a millisecond. A clock that goes backwards is held at the
+ * latest time seen.
+ */
+export function uuidv7Generator(now: Clock, random: RandomBytes): () => string {
+  let lastMs = -1;
+  let counter = 0;
+  return () => {
+    const ms = now();
+    if (ms > lastMs) {
+      lastMs = ms;
+      const seed = random(new Uint8Array(2));
+      counter = (((seed[0] ?? 0) << 8) | (seed[1] ?? 0)) & 0x7ff;
+    } else {
+      counter++;
+      if (counter > 0xfff) {
+        lastMs++;
+        counter = 0;
+      }
+    }
+    const id = uuidv7(() => lastMs, random);
+    const hex = (counter | 0x7000).toString(16);
+    return `${id.slice(0, 14)}${hex}${id.slice(18)}`;
+  };
+}
+
 /** The millisecond time a UUIDv7 was made at. */
 export function uuidv7Time(id: string): number {
   const hex = id.replaceAll("-", "").slice(0, 12);
