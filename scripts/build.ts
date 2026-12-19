@@ -4,7 +4,12 @@
  */
 import tailwind from "bun-plugin-tailwind";
 
-const outfile = process.argv[2] ?? "dist/ambit";
+// Windows runs only what ends in .exe; `bun build --compile` adds it itself, the build API does not.
+const named = process.argv[2] ?? "dist/ambit";
+const outfile =
+  process.platform === "win32" && !named.endsWith(".exe")
+    ? `${named}.exe`
+    : named;
 const result = await Bun.build({
   entrypoints: ["packages/cli/src/main.ts"],
   compile: { outfile },
