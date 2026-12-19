@@ -33,6 +33,7 @@ describe("an Apple Contacts export (vCard 3.0)", async () => {
         { kind: "location", value: "San Francisco, CA, United States" },
       ],
       note: "Met at the robotics meetup.\nLikes oat milk; hates mornings.",
+      knownSince: null,
     });
   });
 

@@ -1,0 +1,7 @@
+Notes:
+"Email addresses appear only for connections who chose to share them. This sample is invented for Ambit's tests."
+
+First Name,Last Name,URL,Email Address,Company,Position,Connected On
+Sam,Rivera,https://www.linkedin.com/in/samrivera,sam@example.org,"Example Robotics, Inc.",VP Engineering,03 Mar 2019
+Ada,Park,https://www.linkedin.com/in/ada-park-5150,,Example Labs,"Director, Research",14 Jun 2022
+Chris,Lee,https://www.linkedin.com/in/chrislee,,,,01 Jan 2024

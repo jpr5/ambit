@@ -48,6 +48,8 @@ export type ContactRecord = {
   roles: { company: string; title: string | null }[];
   facts: { kind: FactKind; value: string }[];
   note: string | null;
+  /** When the source says the person was first known, as written: LinkedIn's "Connected On". */
+  knownSince: string | null;
 };
 
 /** An empty record, for importers to fill in. */
@@ -61,5 +63,6 @@ export function emptyContact(sourceRef: string): ContactRecord {
     roles: [],
     facts: [],
     note: null,
+    knownSince: null,
   };
 }
