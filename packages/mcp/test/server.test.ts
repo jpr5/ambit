@@ -1,89 +1,72 @@
+/**
+ * The MCP server through the official SDK's own client, as an AI client uses it, against a real
+ * database. The stdio transport itself is tested end to end in the CLI's tests.
+ */
 import { beforeAll, describe, expect, test } from "bun:test";
 import type { Scope } from "@ambit/core";
 import { AmbitStore, openSqlite } from "@ambit/store";
-import { handleLine, type ServerInfo } from "../src";
+import {
+  Client,
+  InMemoryTransport,
+  LATEST_PROTOCOL_VERSION,
+} from "@modelcontextprotocol/client";
+import { createServer, type ServerInfo } from "../src";
 
 const info: ServerInfo = { name: "ambit", version: "0.0.0-test" };
 const fixture = (path: string) =>
   Bun.file(new URL(`../../../fixtures/${path}`, import.meta.url)).text();
 
-let ctx: { store: AmbitStore; scope: Scope };
+type Text = { type: "text"; text: string };
+type Result = {
+  content: Text[];
+  structuredContent?: Record<string, unknown> & { people?: { name: string }[] };
+  isError?: boolean;
+};
 
-beforeAll(async () => {
+/** A database with the given fixtures, and an SDK client connected to Ambit's server over it. */
+async function connect(paths: string[]) {
   const store = await AmbitStore.open(openSqlite(":memory:"));
-  const scope = await store.localScope();
-  for (const path of [
+  const scope: Scope = await store.localScope();
+  for (const path of paths)
+    await store.importFile(scope, { label: path, text: await fixture(path) });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await createServer({ store, scope }, info).connect(serverSide);
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(clientSide);
+  const call = async (name: string, args: Record<string, unknown> = {}) =>
+    (await client.callTool({ name, arguments: args })) as Result;
+  return { store, scope, client, call };
+}
+
+let reads: Awaited<ReturnType<typeof connect>>;
+beforeAll(async () => {
+  reads = await connect([
     "linkedin/connections-full.csv",
     "google/contacts-2024.csv",
     "vcard/apple-3.0.vcf",
-  ]) {
-    await store.importFile(scope, { label: path, text: await fixture(path) });
-  }
-  ctx = { store, scope };
+  ]);
 });
 
-let nextId = 1;
-async function call(method: string, params?: Record<string, unknown>) {
-  const line = await handleLine(
-    JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }),
-    ctx,
-    info,
-  );
-  return JSON.parse(line ?? "null");
-}
-
 describe("the MCP handshake", () => {
-  test("initialize agrees a protocol version and says what the server offers", async () => {
-    const answer = await call("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "test", version: "1" },
+  test("the client learns who the server is, what it offers, and how to use it", () => {
+    expect(reads.client.getServerVersion()).toMatchObject({
+      name: "ambit",
+      title: "Ambit",
+      version: "0.0.0-test",
     });
-    expect(answer.result).toMatchObject({
-      protocolVersion: "2025-06-18",
-      capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "ambit", version: "0.0.0-test" },
-    });
-    expect(answer.result.instructions).toContain("search_people");
-  });
-
-  test("an unknown protocol version gets the newest this server speaks", async () => {
-    const answer = await call("initialize", { protocolVersion: "1999-01-01" });
-    expect(answer.result.protocolVersion).toBe("2025-11-25");
-  });
-
-  test("notifications get no answer; ping gets an empty one", async () => {
-    expect(
-      await handleLine(
-        '{"jsonrpc":"2.0","method":"notifications/initialized"}',
-        ctx,
-        info,
-      ),
-    ).toBeNull();
-    expect((await call("ping")).result).toEqual({});
-  });
-
-  test("garbage and unknown methods get JSON-RPC errors", async () => {
-    expect(
-      JSON.parse((await handleLine("{nope", ctx, info)) ?? ""),
-    ).toMatchObject({
-      id: null,
-      error: { code: -32700 },
-    });
-    expect((await call("resources/list")).error.code).toBe(-32601);
+    expect(reads.client.getServerCapabilities()?.tools).toBeDefined();
+    expect(reads.client.getInstructions()).toContain("remember_fact");
+    expect(LATEST_PROTOCOL_VERSION).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });
 
 describe("the tools", () => {
   test("every tool is listed with a schema, and says whether it changes anything", async () => {
-    const { result } = await call("tools/list");
-    const tools = result.tools as {
-      name: string;
-      inputSchema: { type: string };
-      annotations: Record<string, boolean>;
-    }[];
-    const by = (flag: (a: Record<string, boolean>) => boolean) =>
-      tools.filter((t) => flag(t.annotations)).map((t) => t.name);
+    const { tools } = await reads.client.listTools();
+    const by = (flag: (a: Record<string, unknown>) => boolean) =>
+      tools
+        .filter((t) => flag((t.annotations ?? {}) as Record<string, unknown>))
+        .map((t) => t.name);
     expect(by((a) => a.readOnlyHint === true)).toEqual([
       "search_people",
       "get_person",
@@ -99,25 +82,23 @@ describe("the tools", () => {
     ).toEqual(["remember_fact", "add_note", "tag_person", "set_closeness"]);
     expect(by((a) => a.destructiveHint === true)).toEqual(["forget_fact"]);
     for (const tool of tools) expect(tool.inputSchema.type).toBe("object");
+    const remember = tools.find((t) => t.name === "remember_fact");
+    expect(remember?.inputSchema.required).toEqual(["kind", "value"]);
   });
 
-  test("search_people finds people and gives ids for get_person", async () => {
-    const { result } = await call("tools/call", {
-      name: "search_people",
-      arguments: { query: "sam" },
-    });
-    expect(result.content[0].text).toMatch(
-      /^Sam Rivera · VP Engineering at Example Robotics, Inc\. · sam@example\.org \[id [0-9a-f-]{36}\]$/,
+  test("search_people finds by any part of a name or email", async () => {
+    const result = await reads.call("search_people", { query: "rivera" });
+    expect(result.structuredContent?.people?.map((p) => p.name)).toEqual([
+      "Sam Rivera",
+    ]);
+    expect(result.content[0]?.text).toContain(
+      "Sam Rivera · VP Engineering at Example Robotics, Inc.",
     );
-    expect(result.structuredContent.people).toHaveLength(1);
   });
 
-  test("get_person by name tells the model everything, and where it came from", async () => {
-    const { result } = await call("tools/call", {
-      name: "get_person",
-      arguments: { name: "Sam Rivera" },
-    });
-    const text: string = result.content[0].text;
+  test("get_person by name gathers every source", async () => {
+    const result = await reads.call("get_person", { name: "Sam Rivera" });
+    const text = result.content[0]?.text ?? "";
     expect(text).toContain("Role: VP Engineering at Example Robotics, Inc.");
     expect(text).toContain("Email: sam@example.org, sam.rivera@example.net");
     expect(text).toContain("Birthday: 1985-03-03");
@@ -129,192 +110,181 @@ describe("the tools", () => {
   });
 
   test("a name that fits several people lists them instead of guessing", async () => {
-    const { result } = await call("tools/call", {
-      name: "get_person",
-      arguments: { name: "example" },
-    });
-    expect(result.content[0].text).toStartWith(
+    const result = await reads.call("get_person", { name: "example" });
+    expect(result.content[0]?.text).toStartWith(
       'Several people match "example"',
     );
   });
 
   test("people_at_company ignores legal suffixes", async () => {
-    const { result } = await call("tools/call", {
-      name: "people_at_company",
-      arguments: { company: "Example Robotics Inc" },
+    const result = await reads.call("people_at_company", {
+      company: "Example Robotics Inc",
     });
-    expect(
-      result.structuredContent.people.map((p: { name: string }) => p.name),
-    ).toEqual(["José Núñez", "Sam Rivera"]);
+    expect(result.structuredContent?.people?.map((p) => p.name)).toEqual([
+      "José Núñez",
+      "Sam Rivera",
+    ]);
   });
 
-  test("bad arguments are a protocol error; an unknown person is a tool error", async () => {
-    expect(
-      (await call("tools/call", { name: "people_at_company", arguments: {} }))
-        .error,
-    ).toMatchObject({
-      code: -32602,
-      message: '"company" is required',
+  test("arguments the schema refuses, and an unknown person, come back as errors the model can read", async () => {
+    const missing = await reads.call("people_at_company", {});
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0]?.text).toContain("company");
+    const tooMany = await reads.call("search_people", {
+      query: "",
+      limit: 500,
     });
-    expect(
-      (await call("tools/call", { name: "nope", arguments: {} })).error.code,
-    ).toBe(-32602);
-    const { result } = await call("tools/call", {
-      name: "get_person",
-      arguments: { person_id: "missing" },
+    expect(tooMany.isError).toBe(true);
+    const noOne = await reads.call("get_person", { person_id: "missing" });
+    expect(noOne.isError).toBe(true);
+    const neither = await reads.call("get_person", {});
+    expect(neither).toMatchObject({
+      isError: true,
+      content: [{ text: 'Give "person_id" or "name"' }],
     });
-    expect(result.isError).toBe(true);
   });
 
   test("network_summary counts what is there", async () => {
-    const { result } = await call("tools/call", {
-      name: "network_summary",
-      arguments: {},
-    });
+    const result = await reads.call("network_summary");
     expect(result.structuredContent).toMatchObject({ sources: 3 });
-    expect(result.content[0].text).toMatch(
+    expect(result.content[0]?.text).toMatch(
       /^\d+ people, \d+ compan(y|ies), \d+ facts?, from 3 imported sources\.$/,
     );
   });
 });
 
 describe("what the conversation adds", () => {
-  let own: { store: AmbitStore; scope: Scope };
-  const ask = async (name: string, args: Record<string, unknown>) => {
-    const line = await handleLine(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        id: nextId++,
-        method: "tools/call",
-        params: { name, arguments: args },
-      }),
-      own,
-      info,
-    );
-    return JSON.parse(line ?? "null");
-  };
-
+  let own: Awaited<ReturnType<typeof connect>>;
   beforeAll(async () => {
-    const store = await AmbitStore.open(openSqlite(":memory:"));
-    const scope = await store.localScope();
-    for (const path of [
+    own = await connect([
       "google/contacts-2024.csv",
       "linkedin/connections-full.csv",
-    ]) {
-      await store.importFile(scope, { label: path, text: await fixture(path) });
-    }
-    own = { store, scope };
+    ]);
   });
 
   test("a fact the user states is saved as captured, shown as such, and waits for review", async () => {
-    const saved = await ask("remember_fact", {
+    const saved = await own.call("remember_fact", {
       name: "Ada Park",
       kind: "birthday",
       value: "July 9",
       quote: "Ada's birthday is July 9th",
     });
-    expect(saved.result.structuredContent).toMatchObject({ saved: true });
-    expect(saved.result.content[0].text).toContain("held as captured");
+    expect(saved.structuredContent).toMatchObject({ saved: true });
+    expect(saved.content[0]?.text).toContain("held as captured");
 
-    const page = await ask("get_person", { name: "Ada Park" });
-    expect(page.result.content[0].text).toContain(
+    const page = await own.call("get_person", { name: "Ada Park" });
+    expect(page.content[0]?.text).toContain(
       "Birthday: --07-09 (captured, not yet confirmed)",
     );
 
-    const review = await ask("facts_to_review", {});
-    expect(review.result.content[0].text).toStartWith(
-      'Ada Park: birthday "--07-09"',
-    );
-    expect(review.result.content[0].text).toContain(
+    const review = await own.call("facts_to_review");
+    expect(review.content[0]?.text).toStartWith('Ada Park: birthday "--07-09"');
+    expect(review.content[0]?.text).toContain(
       `from "Ada's birthday is July 9th"`,
     );
 
-    // Saying it again changes nothing.
-    const again = await ask("remember_fact", {
+    const again = await own.call("remember_fact", {
       name: "Ada Park",
       kind: "birthday",
       value: "9 July",
     });
-    expect(again.result.structuredContent).toMatchObject({ saved: false });
+    expect(again.structuredContent).toMatchObject({ saved: false });
+  });
+
+  test("a kind the schema does not know is refused before anything is saved", async () => {
+    const answer = await own.call("remember_fact", {
+      name: "Ada Park",
+      kind: "shoe_size",
+      value: "9",
+    });
+    expect(answer.isError).toBe(true);
+    expect(
+      (await own.store.factsToReview(own.scope)).map((f) => f.value),
+    ).not.toContain("9");
   });
 
   test("a name that fits several people saves nothing and asks which one", async () => {
-    const answer = await ask("remember_fact", {
+    const answer = await own.call("remember_fact", {
       name: "example",
       kind: "preference",
       value: "Likes tea",
     });
-    expect(answer.result.isError).toBe(true);
-    expect(answer.result.content[0].text).toContain("nothing was saved");
+    expect(answer.isError).toBe(true);
+    expect(answer.content[0]?.text).toContain("nothing was saved");
     expect(
       (await own.store.factsToReview(own.scope)).map((f) => f.value),
     ).not.toContain("Likes tea");
   });
 
   test("a date it cannot read is refused, not guessed", async () => {
-    const answer = await ask("remember_fact", {
+    const answer = await own.call("remember_fact", {
       name: "Ada Park",
       kind: "anniversary",
       value: "4/5",
     });
-    expect(answer.result.isError).toBe(true);
+    expect(answer.isError).toBe(true);
   });
 
   test("a forgotten fact stays forgotten when the conversation brings it up again", async () => {
-    const saved = await ask("remember_fact", {
+    const saved = await own.call("remember_fact", {
       name: "Chris Lee",
       kind: "location",
       value: "Lives in Denver",
     });
-    const factId = saved.result.structuredContent.factId;
+    const factId = saved.structuredContent?.factId;
     expect(
-      (await ask("forget_fact", { fact_id: factId })).result.structuredContent,
+      (await own.call("forget_fact", { fact_id: factId })).structuredContent,
     ).toEqual({ removed: true });
-    const again = await ask("remember_fact", {
+    const again = await own.call("remember_fact", {
       name: "Chris Lee",
       kind: "location",
       value: "lives in denver",
     });
-    expect(again.result.structuredContent).toMatchObject({
+    expect(again.structuredContent).toMatchObject({
       saved: false,
       removedBefore: true,
     });
   });
 
   test("tags, notes and closeness land on the person's page", async () => {
-    await ask("tag_person", { name: "Chris Lee", tag: "Climbing" });
-    await ask("add_note", {
+    await own.call("tag_person", { name: "Chris Lee", tag: "Climbing" });
+    await own.call("add_note", {
       name: "Chris Lee",
       note: "Met at the gym.\nSpots on Tuesdays.",
     });
-    await ask("set_closeness", { name: "Chris Lee", closeness: "close" });
-    const text: string = (await ask("get_person", { name: "Chris Lee" })).result
-      .content[0].text;
+    await own.call("set_closeness", { name: "Chris Lee", closeness: "close" });
+    const text =
+      (await own.call("get_person", { name: "Chris Lee" })).content[0]?.text ??
+      "";
     expect(text).toContain("Tags: Climbing");
     expect(text).toContain(
       "Note: Met at the gym.\n  Spots on Tuesdays. (captured, not yet confirmed)",
     );
     expect(text).toContain("Marked: close");
     expect(
-      (await ask("people_tagged", { tag: "climbing" })).result.structuredContent
-        .people,
+      (await own.call("people_tagged", { tag: "climbing" })).structuredContent
+        ?.people,
     ).toHaveLength(1);
-    await ask("tag_person", {
+    await own.call("tag_person", {
       name: "Chris Lee",
       tag: "climbing",
       remove: true,
     });
-    expect((await ask("people_tagged", {})).result.content[0].text).toBe(
+    expect((await own.call("people_tagged")).content[0]?.text).toBe(
       "No tags yet.",
     );
+    await own.call("set_closeness", { name: "Chris Lee", closeness: null });
+    expect(
+      (await own.call("get_person", { name: "Chris Lee" })).content[0]?.text,
+    ).not.toContain("Marked:");
   });
 
   test("relationship tools say plainly when there is nothing to go on", async () => {
     expect(
-      (await ask("strongest_relationships", {})).result.content[0].text,
+      (await own.call("strongest_relationships")).content[0]?.text,
     ).toContain("connect a mail or calendar account");
-    expect(
-      (await ask("reconnect_suggestions", {})).result.content[0].text,
-    ).toBe("Nobody the user regularly talks to has gone quiet.");
+    expect((await own.call("reconnect_suggestions")).content[0]?.text).toBe(
+      "Nobody the user regularly talks to has gone quiet.",
+    );
   });
 });

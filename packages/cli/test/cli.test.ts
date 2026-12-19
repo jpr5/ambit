@@ -191,10 +191,12 @@ describe("ambit", () => {
       },
     });
     await proc.stdin.end();
+    // Answers may come in any order, as JSON-RPC allows; a client matches them by id.
     const lines = (await new Response(proc.stdout).text())
       .trim()
       .split("\n")
-      .map((l) => JSON.parse(l));
+      .map((l) => JSON.parse(l))
+      .sort((a, b) => a.id - b.id);
     expect(await proc.exited).toBe(0);
     expect(lines.map((l) => l.id)).toEqual([1, 2, 3, 4]);
     expect(lines[0].result.serverInfo.name).toBe("ambit");

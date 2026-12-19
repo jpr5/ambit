@@ -17,6 +17,7 @@ import type {
   PersonView,
   Relationship,
 } from "@ambit/store";
+import { z } from "zod";
 
 export type ToolContext = { store: AmbitStore; scope: Scope };
 
@@ -30,7 +31,8 @@ export type Tool = {
   name: string;
   title: string;
   description: string;
-  inputSchema: Record<string, unknown>;
+  /** Checked by the MCP SDK before `call` runs; listed to clients as JSON Schema. */
+  inputSchema: z.ZodObject;
   annotations: Record<string, unknown>;
   call(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
 };
@@ -218,15 +220,21 @@ async function onePerson(
 }
 
 const PERSON_INPUT = {
-  person_id: {
-    type: "string",
-    description: "The id from search_people. Preferred.",
-  },
-  name: {
-    type: "string",
-    description: "A name, when there is no id. Must fit exactly one person.",
-  },
+  person_id: z
+    .string()
+    .optional()
+    .describe("The id from search_people. Preferred."),
+  name: z
+    .string()
+    .optional()
+    .describe("A name, when there is no id. Must fit exactly one person."),
 };
+
+/** What remember_fact takes: every kind but a note, which add_note writes. */
+const CAPTURE_KINDS = FACT_KINDS.filter((k) => k !== "note") as [
+  FactKind,
+  ...FactKind[],
+];
 
 function kindOf(value: unknown): FactKind {
   const kind = text(value, "kind", true) as FactKind;
@@ -299,24 +307,20 @@ export const TOOLS: Tool[] = [
     title: "Search people",
     description:
       "Search the user's network by name, email, phone, LinkedIn profile or company. Returns matching people with their headline and an id for get_person. An empty query lists people by name.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        query: {
-          type: "string",
-          description:
-            "Any part of a name, email, phone, LinkedIn handle or company.",
-        },
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 100,
-          description: "At most this many. Default 20.",
-        },
-      },
-      required: ["query"],
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      query: z
+        .string()
+        .describe(
+          "Any part of a name, email, phone, LinkedIn handle or company.",
+        ),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("At most this many. Default 20."),
+    }),
     annotations: { title: "Search people", ...READ_ONLY },
     async call(args, { store, scope }) {
       const query = text(args.query, "query", false) ?? "";
@@ -333,17 +337,10 @@ export const TOOLS: Tool[] = [
     title: "Get a person",
     description:
       "Everything the user's network holds about one person: roles, emails, phones, LinkedIn, facts such as birthdays and family, where each came from, and how long they have been connected. Give person_id from search_people, or a name; if a name fits several people, they are listed instead.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        person_id: {
-          type: "string",
-          description: "The id from search_people.",
-        },
-        name: { type: "string", description: "A name, when there is no id." },
-      },
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      person_id: z.string().optional().describe("The id from search_people."),
+      name: z.string().optional().describe("A name, when there is no id."),
+    }),
     annotations: { title: "Get a person", ...READ_ONLY },
     async call(args, { store, scope }) {
       let id = text(args.person_id, "person_id", false);
@@ -381,23 +378,18 @@ export const TOOLS: Tool[] = [
     title: "People at a company",
     description:
       "People in the user's network who work or worked at a company, found by their roles and by work email addresses at the company's domain. Legal suffixes like Inc or Ltd do not matter.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        company: {
-          type: "string",
-          description: "The company's name, or the name its email domain uses.",
-        },
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 100,
-          description: "At most this many. Default 50.",
-        },
-      },
-      required: ["company"],
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      company: z
+        .string()
+        .describe("The company's name, or the name its email domain uses."),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("At most this many. Default 50."),
+    }),
     annotations: { title: "People at a company", ...READ_ONLY },
     async call(args, { store, scope }) {
       const company = text(args.company, "company", true);
@@ -417,11 +409,7 @@ export const TOOLS: Tool[] = [
     title: "Network summary",
     description:
       "How many people, companies, facts and imported sources the user's network holds.",
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({}),
     annotations: { title: "Network summary", ...READ_ONLY },
     async call(_args, { store, scope }) {
       const stats = await store.stats(scope);
@@ -443,18 +431,15 @@ export const TOOLS: Tool[] = [
     title: "Strongest relationships",
     description:
       "The people the user is most in touch with, by mail and meetings: recent, frequent and two-way contact counts most. Each comes with a score from 0 to 100 and what it rests on. Empty until a mail or calendar account is connected.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 100,
-          description: "At most this many. Default 20.",
-        },
-      },
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("At most this many. Default 20."),
+    }),
     annotations: { title: "Strongest relationships", ...READ_ONLY },
     async call(args, { store, scope }) {
       const people = await store.strongest(scope, limit(args.limit, 20));
@@ -476,18 +461,15 @@ export const TOOLS: Tool[] = [
     title: "People to get back in touch with",
     description:
       "People the user was in regular touch with who have gone quiet for much longer than usual, strongest first, each with why. People the user marked distant or not to suggest are left out.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 50,
-          description: "At most this many. Default 10.",
-        },
-      },
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(50)
+        .optional()
+        .describe("At most this many. Default 10."),
+    }),
     annotations: { title: "People to get back in touch with", ...READ_ONLY },
     async call(args, { store, scope }) {
       const people = await store.reconnectSuggestions(
@@ -509,13 +491,9 @@ export const TOOLS: Tool[] = [
     title: "People with a tag",
     description:
       "People the user tagged, such as investor or climbing. Without a tag, lists every tag and how many people carry it.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        tag: { type: "string", description: "The tag. Case does not matter." },
-      },
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      tag: z.string().optional().describe("The tag. Case does not matter."),
+    }),
     annotations: { title: "People with a tag", ...READ_ONLY },
     async call(args, { store, scope }) {
       const tag = text(args.tag, "tag", false);
@@ -537,18 +515,15 @@ export const TOOLS: Tool[] = [
     title: "Captured facts to review",
     description:
       "What was captured from conversations and is waiting for the user to confirm or remove, newest first, with who it is about and the words it came from.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 100,
-          description: "At most this many. Default 50.",
-        },
-      },
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("At most this many. Default 50."),
+    }),
     annotations: { title: "Captured facts to review", ...READ_ONLY },
     async call(args, { store, scope }) {
       const items = await store.factsToReview(scope, limit(args.limit, 50));
@@ -570,28 +545,19 @@ export const TOOLS: Tool[] = [
     title: "Remember something about a person",
     description:
       'Save something the user said about a person in their network: a birthday, anniversary, family member, preference, where they live or a change of role. Use it when the user states it themselves ("Sam\'s birthday is March 3"); never for guesses or for what someone else wrote. It is held as captured until the user confirms it. If the name fits several people, ask which one first.',
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...PERSON_INPUT,
-        kind: {
-          type: "string",
-          enum: FACT_KINDS.filter((k) => k !== "note"),
-          description: "What sort of fact.",
-        },
-        value: {
-          type: "string",
-          description:
-            'The fact, plainly: a date like 1985-03-03 or March 3 for dates, "Spouse: Jordan" for family, a short phrase otherwise.',
-        },
-        quote: {
-          type: "string",
-          description: "The user's own words it came from.",
-        },
-      },
-      required: ["kind", "value"],
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      ...PERSON_INPUT,
+      kind: z.enum(CAPTURE_KINDS).describe("What sort of fact."),
+      value: z
+        .string()
+        .describe(
+          'The fact, plainly: a date like 1985-03-03 or March 3 for dates, "Spouse: Jordan" for family, a short phrase otherwise.',
+        ),
+      quote: z
+        .string()
+        .optional()
+        .describe("The user's own words it came from."),
+    }),
     annotations: { title: "Remember something about a person", ...ADDS },
     async call(args, ctx) {
       const kind = kindOf(args.kind);
@@ -607,18 +573,10 @@ export const TOOLS: Tool[] = [
     title: "Add a note to a person",
     description:
       "Add a free-form note the user asked for to a person's page, such as how they met or what they talked about. Held as captured until the user confirms it.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...PERSON_INPUT,
-        note: {
-          type: "string",
-          description: "The note. Line breaks are kept.",
-        },
-      },
-      required: ["note"],
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      ...PERSON_INPUT,
+      note: z.string().describe("The note. Line breaks are kept."),
+    }),
     annotations: { title: "Add a note to a person", ...ADDS },
     async call(args, ctx) {
       const note = text(args.note, "note", true);
@@ -632,16 +590,11 @@ export const TOOLS: Tool[] = [
     title: "Tag a person",
     description:
       "Tag a person, such as investor, climbing or family, so they can be found by it later. With remove, takes the tag off.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...PERSON_INPUT,
-        tag: { type: "string", description: "The tag. Case does not matter." },
-        remove: { type: "boolean", description: "Take the tag off instead." },
-      },
-      required: ["tag"],
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      ...PERSON_INPUT,
+      tag: z.string().describe("The tag. Case does not matter."),
+      remove: z.boolean().optional().describe("Take the tag off instead."),
+    }),
     annotations: { title: "Tag a person", ...ADDS },
     async call(args, ctx) {
       const tag = text(args.tag, "tag", true);
@@ -671,18 +624,15 @@ export const TOOLS: Tool[] = [
     title: "Say how close the user is to someone",
     description:
       "Record what the user said about a relationship: close, distant, or do_not_suggest (never suggest getting back in touch). Clear it with null.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...PERSON_INPUT,
-        closeness: {
-          type: ["string", "null"],
-          enum: ["close", "distant", "do_not_suggest", null],
-        },
-      },
-      required: ["closeness"],
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      ...PERSON_INPUT,
+      closeness: z
+        .enum(["close", "distant", "do_not_suggest"])
+        .nullable()
+        .describe(
+          "close, distant, or do_not_suggest (never suggest getting back in touch); null clears it.",
+        ),
+    }),
     annotations: { title: "Say how close the user is to someone", ...ADDS },
     async call(args, ctx) {
       const closeness = args.closeness ?? null;
@@ -714,12 +664,11 @@ export const TOOLS: Tool[] = [
     title: "Forget a fact",
     description:
       "Remove a fact from a person's page when the user says it is wrong or asks to forget it. Give the fact id from get_person's structured content or facts_to_review. It stays removed: imports and conversations will not add it back. The user can restore it.",
-    inputSchema: {
-      type: "object",
-      properties: { fact_id: { type: "string" } },
-      required: ["fact_id"],
-      additionalProperties: false,
-    },
+    inputSchema: z.strictObject({
+      fact_id: z
+        .string()
+        .describe("The fact's id, from get_person or facts_to_review."),
+    }),
     annotations: { title: "Forget a fact", ...REMOVES },
     async call(args, { store, scope }) {
       const factId = text(args.fact_id, "fact_id", true);
