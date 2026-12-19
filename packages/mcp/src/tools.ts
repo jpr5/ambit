@@ -10,6 +10,7 @@ import {
   type MatchReason,
   type Scope,
   shownName,
+  workDomain,
 } from "@ambit/core";
 import type {
   AmbitStore,
@@ -116,6 +117,15 @@ function nameText(
 const firstEmail = (p: PersonView) =>
   p.identifiers.find((i) => i.kind === "email")?.raw ?? null;
 
+/** Where someone's work email says they work, for a person with no role on record. */
+function domainFromEmail(p: PersonView): string | null {
+  for (const i of p.identifiers) {
+    const domain = i.kind === "email" ? workDomain(i.value) : null;
+    if (domain) return domain;
+  }
+  return null;
+}
+
 /** A person as structured content, with a guessed name beside a missing one. */
 function withGuess<T extends { name: string | null; email?: string | null }>(
   p: T,
@@ -139,7 +149,12 @@ function guessed(structured: Record<string, unknown>): Record<string, unknown> {
 
 function summaryLine(p: PersonSummary): string {
   return (
-    [nameText(p.name, p.email), p.headline, p.email]
+    [
+      nameText(p.name, p.email),
+      p.headline,
+      p.email,
+      p.colleague ? "colleague" : null,
+    ]
       .filter(Boolean)
       .join(" · ") + ` [id ${p.id}]`
   );
@@ -179,6 +194,10 @@ export function personText(p: PersonView): string {
   const lines = [`${nameText(p.name, firstEmail(p))} [id ${p.id}]`];
   for (const role of p.roles)
     lines.push(`Role: ${role.title ? `${role.title} at ` : ""}${role.company}`);
+  const domain = p.roles.length === 0 ? domainFromEmail(p) : null;
+  if (domain) lines.push(`Works at, by their email address: ${domain}`);
+  if (p.colleague)
+    lines.push("Colleague: has an address at the user's own work domain.");
   const byKind = (kind: string) =>
     p.identifiers.filter((i) => i.kind === kind).map((i) => i.raw);
   const emails = byKind("email");
@@ -230,8 +249,14 @@ function meetingLine(m: UpcomingMeeting): string {
 function attendeeText(a: BriefAttendee): string {
   const p = a.person;
   const role = p.roles[0];
+  const domain = role ? null : domainFromEmail(p);
+  const at = role
+    ? `, ${role.title ? `${role.title} at ` : ""}${role.company}`
+    : domain
+      ? `, at ${domain} (by email address)`
+      : "";
   const lines = [
-    `${nameText(p.name, firstEmail(p))}${role ? `, ${role.title ? `${role.title} at ` : ""}${role.company}` : ""} [id ${p.id}]`,
+    `${nameText(p.name, firstEmail(p))}${at}${p.colleague ? ", a colleague" : ""} [id ${p.id}]`,
   ];
   const r = p.relationship;
   if (r.score > 0 || r.pinned)
@@ -518,7 +543,7 @@ export const TOOLS: Tool[] = [
         content: [
           {
             type: "text",
-            text: `${n(stats.people, "person", "people")}, ${n(stats.companies, "company", "companies")}, ${n(stats.facts, "fact", "facts")}, from ${n(stats.sources, "imported source", "imported sources")}.`,
+            text: `${n(stats.people, "person", "people")}, ${n(stats.companies, "company", "companies")}, ${n(stats.workDomains, "organisation", "organisations")} by work email address, ${n(stats.facts, "fact", "facts")}, from ${n(stats.sources, "imported source", "imported sources")}.`,
           },
         ],
         structuredContent: stats,
@@ -538,10 +563,21 @@ export const TOOLS: Tool[] = [
         .max(100)
         .optional()
         .describe("At most this many. Default 20."),
+      outside_my_company: z
+        .boolean()
+        .optional()
+        .describe(
+          "Leave out colleagues: people with an address at the user's own work domain. Set it for questions about the user's wider network.",
+        ),
     }),
     annotations: { title: "Strongest relationships", ...READ_ONLY },
     async call(args, { store, scope }) {
-      const people = await store.strongest(scope, limit(args.limit, 20));
+      const people = await store.strongest(
+        scope,
+        limit(args.limit, 20),
+        undefined,
+        { outsideMyCompany: args.outside_my_company === true },
+      );
       if (people.length === 0)
         return plain(
           "No relationship scores yet: connect a mail or calendar account and sync.",
@@ -568,12 +604,20 @@ export const TOOLS: Tool[] = [
         .max(50)
         .optional()
         .describe("At most this many. Default 10."),
+      outside_my_company: z
+        .boolean()
+        .optional()
+        .describe(
+          "Leave out colleagues: people with an address at the user's own work domain. Set it for questions about the user's wider network.",
+        ),
     }),
     annotations: { title: "People to get back in touch with", ...READ_ONLY },
     async call(args, { store, scope }) {
       const people = await store.reconnectSuggestions(
         scope,
         limit(args.limit, 10),
+        undefined,
+        { outsideMyCompany: args.outside_my_company === true },
       );
       if (people.length === 0)
         return plain("Nobody the user regularly talks to has gone quiet.", {

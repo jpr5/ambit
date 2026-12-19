@@ -19,6 +19,17 @@ Each part is between 0 and 1. The score is their weighted average.
 Why these three: recency alone rewards a single recent email from a stranger; frequency alone
 rewards a newsletter; two-way contact is what separates a relationship from a mailing list.
 
+When the mail and meetings Ambit holds start less than a year ago, the explanation says so instead
+of "the past year": "… since 2026-12-05, as far back as Ambit's mail and meetings go". Two weeks of
+history makes for low frequency, and the sentence shows why.
+
+## Colleagues
+
+Someone with an address at the work domain of one of your own connected mailboxes (or a subdomain
+of it) is marked as a colleague. Personal mail like gmail.com has no work domain, so nobody is
+marked then. The strongest relationships and reconnect suggestions can leave colleagues out
+(`outside_my_company`), for questions about your wider network.
+
 ## What does not count
 
 - **Meetings that have not happened yet.** A meeting next week is on the calendar, not in the

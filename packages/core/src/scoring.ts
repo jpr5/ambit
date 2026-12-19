@@ -134,12 +134,24 @@ function isoDate(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-/** One sentence saying why a score is what it is. */
-export function explainScore(result: RelationshipScore): string {
+/**
+ * One sentence saying why a score is what it is. `historyStart` is when the mail and meetings held
+ * begin, when that is inside the window: the counts then cover only that much, and the sentence says
+ * so rather than "the past year".
+ */
+export function explainScore(
+  result: RelationshipScore,
+  historyStart: number | null = null,
+): string {
   const { emailsSent, emailsReceived, meetings, days } = result.window;
   if (result.lastContact === null) return "No email or meetings yet.";
   const emails = emailsSent + emailsReceived;
-  const period = days === 365 ? "the past year" : `the past ${days} days`;
+  const period =
+    historyStart !== null
+      ? `since ${isoDate(historyStart)}, as far back as Ambit's mail and meetings go`
+      : days === 365
+        ? "the past year"
+        : `the past ${days} days`;
   const counts: string[] = [];
   if (meetings > 0) counts.push(plural(meetings, "meeting", "meetings"));
   if (emails > 0) {

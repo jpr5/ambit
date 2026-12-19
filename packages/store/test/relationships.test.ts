@@ -86,6 +86,31 @@ describe.each(drivers)("on $name", (driver) => {
     });
   });
 
+  test("colleagues share your mailbox's work domain, work domains are counted, and scores say where history starts", async () => {
+    const { store, scope } = await freshStore(driver);
+    const gmail = await store.connect(scope, "google", "me@example.com");
+    await store.recordInteractions(scope, gmail.sourceId, [
+      sent("c1", "Ada Park <ada@example.com>", 12),
+      sent("c2", "Ada Park <ada@eu.example.com>", 11),
+      sent("c3", "Robin Hale <robin@example.org>", 10),
+    ]);
+    const all = await store.strongest(scope, 10, NOW);
+    expect(all.map((p) => [p.name, p.colleague ?? false])).toEqual([
+      ["Ada Park", true],
+      ["Robin Hale", false],
+    ]);
+    expect(all[0]?.explanation).toContain(
+      `since ${new Date(NOW - 12 * DAY).toISOString().slice(0, 10)}`,
+    );
+    const outside = await store.strongest(scope, 10, NOW, {
+      outsideMyCompany: true,
+    });
+    expect(outside.map((p) => p.name)).toEqual(["Robin Hale"]);
+    expect(await store.stats(scope)).toMatchObject({ workDomains: 1 });
+    const [ada] = await store.searchPeople(scope, "Ada Park");
+    expect((await store.getPerson(scope, ada?.id ?? ""))?.colleague).toBe(true);
+  });
+
   test("a score rests on recent two-way contact, explains itself, and a pin overrides it", async () => {
     const { store, scope } = await freshStore(driver);
     const gmail = await store.connect(scope, "google", "me@example.com");

@@ -17,6 +17,7 @@ import {
   type RelationshipScore,
   scoreRelationship,
   domainCompanyKey,
+  emailDomain,
   type FactKind,
   factKey,
   type ImportPlan,
@@ -48,11 +49,15 @@ export type PersonSummary = {
   /** "Title at Company" for their first role, or their first company, or null. */
   headline: string | null;
   email: string | null;
+  /** Set when they have an address at the work domain of one of the user's own mailboxes. */
+  colleague?: true;
 };
 
 export type PersonView = {
   id: string;
   name: string | null;
+  /** Set when they have an address at the work domain of one of the user's own mailboxes. */
+  colleague?: true;
   identifiers: { kind: string; value: string; raw: string }[];
   roles: { company: string; title: string | null }[];
   facts: {
@@ -901,6 +906,44 @@ export class AmbitStore {
     return row.merged_into ?? row.id;
   }
 
+  /** The work domains of the user's own mailboxes: none for personal mail like gmail.com. */
+  private async ownWorkDomains(scope: Scope): Promise<string[]> {
+    const rows = await this.db.all<{ account: string }>(
+      "SELECT DISTINCT account FROM connections WHERE tenant_id = ? AND owner_id = ?",
+      [scope.tenantId, scope.ownerId],
+    );
+    return [
+      ...new Set(
+        rows.flatMap((r) => {
+          const domain = workDomain(r.account.trim().toLowerCase());
+          return domain ? [domain] : [];
+        }),
+      ),
+    ];
+  }
+
+  /**
+   * Which people are colleagues: they have an address at the work domain of one of the user's own
+   * mailboxes, or a subdomain of it. Of `ids` when given, else of everyone.
+   */
+  private async colleagues(scope: Scope, ids?: string[]): Promise<Set<string>> {
+    const domains = await this.ownWorkDomains(scope);
+    if (domains.length === 0 || ids?.length === 0) return new Set();
+    const rows = await this.db.all<{ person_id: string; value: string }>(
+      `SELECT person_id, value FROM identifiers WHERE kind = 'email' AND tenant_id = ? AND owner_id = ?${
+        ids ? ` AND person_id IN (${ids.map(() => "?").join(", ")})` : ""
+      }`,
+      [scope.tenantId, scope.ownerId, ...(ids ?? [])],
+    );
+    const found = new Set<string>();
+    for (const row of rows) {
+      const domain = emailDomain(row.value);
+      if (domains.some((d) => domain === d || domain.endsWith(`.${d}`)))
+        found.add(row.person_id);
+    }
+    return found;
+  }
+
   private async summaries(
     scope: Scope,
     ids: string[],
@@ -929,6 +972,7 @@ export class AmbitStore {
       [...ids, ...s],
     );
     const byId = new Map(people.map((p) => [p.id, p]));
+    const colleagues = await this.colleagues(scope, ids);
     return ids.flatMap((id) => {
       const person = byId.get(id);
       if (!person) return [];
@@ -937,6 +981,7 @@ export class AmbitStore {
         {
           id,
           name: person.display_name,
+          ...(colleagues.has(id) ? { colleague: true as const } : {}),
           headline: role
             ? role.title
               ? `${role.title} at ${role.name}`
@@ -1064,9 +1109,11 @@ export class AmbitStore {
     const titled = new Set(
       roles.filter((r) => r.title !== "").map((r) => r.name),
     );
+    const colleague = (await this.colleagues(scope, [id])).has(id);
     return {
       id,
       name: person.display_name,
+      ...(colleague ? { colleague: true as const } : {}),
       identifiers,
       roles: roles.flatMap((r) => {
         const key = `${r.name}\u0000${r.title}`;
@@ -1468,17 +1515,39 @@ export class AmbitStore {
     }));
   }
 
+  /**
+   * When the mail and meetings Ambit holds begin, or null when it holds none. A score explained over
+   * "the past year" would mislead when the history starts two weeks ago.
+   */
+  private async historyStart(
+    scope: Scope,
+    now: number,
+  ): Promise<number | null> {
+    const [row] = await this.db.all<{ earliest: number | null }>(
+      "SELECT MIN(at) AS earliest FROM interactions WHERE tenant_id = ? AND owner_id = ? AND at <= ?",
+      [scope.tenantId, scope.ownerId, now],
+    );
+    return row?.earliest === null || row?.earliest === undefined
+      ? null
+      : Number(row.earliest);
+  }
+
   private relationshipFrom(
     interactions: readonly (Interaction & { subject: string | null })[],
     person: { closeness: Closeness | null; pinned_score: number | null },
     now: number,
+    historyStart: number | null = null,
   ): Relationship {
     const computed = scoreRelationship(interactions, now);
     const cooling = coolingOff(interactions, now);
     const next = interactions.find((i) => i.at > now && i.kind === "meeting");
     const pinned =
       person.pinned_score !== null && person.pinned_score !== undefined;
-    const explanation = explainScore(computed);
+    const windowStart = now - computed.window.days * 86_400_000;
+    const explanation = explainScore(
+      computed,
+      historyStart !== null && historyStart > windowStart ? historyStart : null,
+    );
     return {
       score: pinned ? Number(person.pinned_score) : computed.score,
       pinned,
@@ -1513,6 +1582,7 @@ export class AmbitStore {
       await this.interactionRows(scope, id),
       person,
       now,
+      await this.historyStart(scope, now),
     );
   }
 
@@ -1534,24 +1604,32 @@ export class AmbitStore {
       list.push(row);
       byPerson.set(row.personId, list);
     }
+    const start = await this.historyStart(scope, now);
     return people.map((p) => {
       const interactions = byPerson.get(p.id) ?? [];
       return {
         id: p.id,
         interactions,
-        relationship: this.relationshipFrom(interactions, p, now),
+        relationship: this.relationshipFrom(interactions, p, now, start),
       };
     });
   }
 
-  /** The strongest relationships first. People with no score at all are left out. */
+  /**
+   * The strongest relationships first. People with no score at all are left out, and colleagues too
+   * when `outsideMyCompany` is set.
+   */
   async strongest(
     scope: Scope,
     limit = 20,
     now: number = this.now(),
+    options: { outsideMyCompany?: boolean } = {},
   ): Promise<(PersonSummary & { score: number; explanation: string })[]> {
+    const colleagues = options.outsideMyCompany
+      ? await this.colleagues(scope)
+      : new Set<string>();
     const ranked = (await this.everyRelationship(scope, now))
-      .filter((r) => r.relationship.score > 0)
+      .filter((r) => r.relationship.score > 0 && !colleagues.has(r.id))
       .sort(
         (a, b) =>
           b.relationship.score - a.relationship.score ||
@@ -1585,9 +1663,13 @@ export class AmbitStore {
     scope: Scope,
     limit = 10,
     now: number = this.now(),
+    options: { outsideMyCompany?: boolean } = {},
   ): Promise<(PersonSummary & { strengthThen: number; why: string })[]> {
+    const colleagues = options.outsideMyCompany
+      ? await this.colleagues(scope)
+      : new Set<string>();
     const ranked = (await this.everyRelationship(scope, now))
-      .filter((r) => r.relationship.cooling !== null)
+      .filter((r) => r.relationship.cooling !== null && !colleagues.has(r.id))
       .filter(
         (r) =>
           r.relationship.closeness !== "distant" &&
@@ -1924,6 +2006,8 @@ export class AmbitStore {
   async stats(scope: Scope): Promise<{
     people: number;
     companies: number;
+    /** Organisations known only from people's work email domains, beside company records. */
+    workDomains: number;
     sources: number;
     facts: number;
   }> {
@@ -1942,6 +2026,10 @@ export class AmbitStore {
       ),
       companies: await count(
         "SELECT COUNT(*) AS count FROM companies WHERE tenant_id = ? AND owner_id = ?",
+      ),
+      workDomains: await count(
+        `SELECT COUNT(DISTINCT i.company_key) AS count FROM identifiers i JOIN people p ON p.id = i.person_id
+         WHERE i.tenant_id = ? AND i.owner_id = ? AND i.kind = 'email' AND i.company_key IS NOT NULL AND p.merged_into IS NULL`,
       ),
       sources: await count(
         "SELECT COUNT(*) AS count FROM sources WHERE tenant_id = ? AND owner_id = ?",

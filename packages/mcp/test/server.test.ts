@@ -157,7 +157,7 @@ describe("the tools", () => {
     const result = await reads.call("network_summary");
     expect(result.structuredContent).toMatchObject({ sources: 3 });
     expect(result.content[0]?.text).toMatch(
-      /^\d+ people, \d+ compan(y|ies), \d+ facts?, from 3 imported sources\.$/,
+      /^\d+ people, \d+ compan(y|ies), \d+ organisations? by work email address, \d+ facts?, from 3 imported sources\.$/,
     );
   });
 });
@@ -535,6 +535,75 @@ describe("mail and calendar read through the client's own connectors", () => {
     const named = await env.call("strongest_relationships");
     expect(named.content[0]?.text).toContain("Robin Hale-Moreau");
     expect(named.content[0]?.text).not.toContain("guessed");
+  });
+
+  test("people learned from mail: colleagues are marked, the company comes from the address, and scores say how far back mail goes", async () => {
+    const env = await connect([]);
+    const now = Date.now();
+    await env.call("record_mail_and_meetings", {
+      account: "me@example.com",
+      messages: [
+        {
+          id: "m1",
+          date: iso(now - 10 * DAY),
+          from: "me@example.com",
+          to: "Ada Park <ada@example.com>",
+          labels: ["SENT"],
+        },
+        {
+          id: "m2",
+          date: iso(now - 9 * DAY),
+          from: "me@example.com",
+          to: "Ada Park <ada@example.com>",
+          labels: ["SENT"],
+        },
+        {
+          id: "m3",
+          date: iso(now - 8 * DAY),
+          from: "me@example.com",
+          to: "Robin Hale <robin@example.org>",
+          labels: ["SENT"],
+        },
+      ],
+    });
+
+    const everyone = await env.call("strongest_relationships");
+    expect(everyone.structuredContent).toMatchObject({
+      people: [{ name: "Ada Park", colleague: true }, { name: "Robin Hale" }],
+    });
+    expect(everyone.content[0]?.text).toContain("ada@example.com · colleague");
+    const since = new Date(now - 10 * DAY).toISOString().slice(0, 10);
+    expect(everyone.content[0]?.text).toContain(
+      `since ${since}, as far back as Ambit's mail and meetings go`,
+    );
+
+    const outside = await env.call("strongest_relationships", {
+      outside_my_company: true,
+    });
+    expect(outside.structuredContent).toMatchObject({
+      people: [{ name: "Robin Hale" }],
+    });
+    expect(
+      (outside.structuredContent as { people: unknown[] }).people,
+    ).toHaveLength(1);
+
+    const atCompany = await env.call("people_at_company", {
+      company: "Example Inc",
+    });
+    expect(atCompany.content[0]?.text).toContain("Robin Hale");
+    const [robin] = await env.store.searchPeople(env.scope, "Robin");
+    const page = await env.call("get_person", { person_id: robin?.id });
+    expect(page.content[0]?.text).toContain(
+      "Works at, by their email address: example.org",
+    );
+
+    expect((await env.call("network_summary")).structuredContent).toMatchObject(
+      {
+        people: 2,
+        companies: 0,
+        workDomains: 1,
+      },
+    );
   });
 
   test("coverage says what is read and what to read next, and the catch-up prompt says how", async () => {
