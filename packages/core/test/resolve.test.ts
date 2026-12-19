@@ -43,7 +43,13 @@ function indexOf(people: Known[]): PeopleIndex {
         .map((p) => p.id),
     withNameAt: async (name, company) =>
       norm
-        .filter((p) => p.name === name && p.companies.includes(company))
+        .filter(
+          (p) =>
+            p.name === name &&
+            p.companies.some(
+              (key) => key.replaceAll(" ", "") === company.replaceAll(" ", ""),
+            ),
+        )
         .map((p) => p.id),
     withNameAndPhone: async (name, phone) =>
       norm

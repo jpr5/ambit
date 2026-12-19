@@ -221,6 +221,9 @@ function likePattern(text: string): string {
   return `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
+/** A company key without its spaces: a domain runs "Acme Robotics" together as acmerobotics.com. */
+const joined = (companyKey: string) => companyKey.replaceAll(" ", "");
+
 export class AmbitStore {
   private readonly now: Clock;
   private readonly random: RandomBytes;
@@ -358,11 +361,11 @@ export class AmbitStore {
             `SELECT p.id FROM people p
              WHERE p.tenant_id = ? AND p.owner_id = ? AND p.merged_into IS NULL AND p.name_key = ?
                AND (EXISTS (SELECT 1 FROM roles r JOIN companies c ON c.id = r.company_id
-                            WHERE r.person_id = p.id AND c.key = ?)
+                            WHERE r.person_id = p.id AND REPLACE(c.key, ' ', '') = ?)
                  OR EXISTS (SELECT 1 FROM identifiers i
-                            WHERE i.person_id = p.id AND i.kind = 'email' AND i.company_key = ?))
+                            WHERE i.person_id = p.id AND i.kind = 'email' AND REPLACE(i.company_key, ' ', '') = ?))
              ORDER BY p.created_at, p.id`,
-            [...s, name, company, company],
+            [...s, name, joined(company), joined(company)],
           ),
         ),
       withNameAndPhone: async (name: string, phone: string) =>
@@ -1036,14 +1039,14 @@ export class AmbitStore {
     company: string,
     limit = 50,
   ): Promise<PersonSummary[]> {
-    const key = toCompanyKey(company);
+    const key = joined(toCompanyKey(company));
     if (key === "") return [];
     const rows = await this.db.all<{ id: string }>(
       `SELECT p.id FROM people p
        WHERE p.tenant_id = ? AND p.owner_id = ? AND p.merged_into IS NULL AND (
          EXISTS (SELECT 1 FROM roles r JOIN companies c ON c.id = r.company_id
-                 WHERE r.person_id = p.id AND c.key = ?)
-         OR EXISTS (SELECT 1 FROM identifiers i WHERE i.person_id = p.id AND i.company_key = ?))
+                 WHERE r.person_id = p.id AND REPLACE(c.key, ' ', '') = ?)
+         OR EXISTS (SELECT 1 FROM identifiers i WHERE i.person_id = p.id AND REPLACE(i.company_key, ' ', '') = ?))
        ORDER BY p.display_name, p.id LIMIT ?`,
       [scope.tenantId, scope.ownerId, key, key, limit],
     );

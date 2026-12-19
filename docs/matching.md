@@ -17,7 +17,8 @@ Strongest first. The first rule that decides, wins.
 3. **The same name at the same company is the same person**, when exactly one known person fits.
    Names are compared without accents, case, punctuation, titles (Dr, Mr) or suffixes (Jr, PhD).
    Companies are compared without legal suffixes (Inc, Ltd, GmbH), and a work email's domain counts
-   as a company (`acme` from `sam@acme.co.uk`). Personal mail providers such as Gmail never do.
+   as a company (`acme` from `sam@acme.co.uk`). Spaces don't count, because a domain runs the words
+   together (`acmerobotics.com` is Acme Robotics). Personal mail providers such as Gmail never do.
 4. **The same name and the same phone number is the same person**, when exactly one fits.
 5. **Otherwise, a new person.** When two or more known people fit rule 3 or 4 equally, Ambit makes a
    new person rather than guess, and names the lookalikes so you can merge by hand.

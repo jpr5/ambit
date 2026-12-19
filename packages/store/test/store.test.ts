@@ -127,6 +127,33 @@ describe.each(drivers)("on $name", (driver) => {
     await store.close();
   });
 
+  test("a company name of several words is the company its domain runs together", async () => {
+    const { store, scope } = await freshStore(driver);
+    const card = (line: string) =>
+      `BEGIN:VCARD\nVERSION:3.0\nFN:Dana Reed\n${line}\nEND:VCARD\n`;
+    await store.importFile(scope, {
+      label: "role.vcf",
+      text: card("ORG:Ex Ample\\, Inc."),
+    });
+    expect(
+      await store.importFile(scope, {
+        label: "mail.vcf",
+        text: card("EMAIL:dana@example.com"),
+      }),
+    ).toMatchObject({ created: 0 });
+    expect(await store.searchPeople(scope, "Dana Reed")).toHaveLength(1);
+
+    await store.importFile(scope, {
+      label: "colleague.vcf",
+      text: "BEGIN:VCARD\nVERSION:3.0\nFN:Lee Moss\nEMAIL:lee@example.com\nEND:VCARD\n",
+    });
+    for (const company of ["Ex Ample", "example"])
+      expect((await store.peopleAt(scope, company)).map((p) => p.name)).toEqual(
+        ["Dana Reed", "Lee Moss"],
+      );
+    await store.close();
+  });
+
   test("a record that proves two people are one merges them, and the merge can be split", async () => {
     const { store, scope } = await freshStore(driver);
     const work =

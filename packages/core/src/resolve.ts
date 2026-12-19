@@ -33,7 +33,10 @@ export interface PeopleIndex {
     kind: StrongIdentifierKind,
     value: string,
   ): Promise<readonly string[]>;
-  /** People with this name key and this company key among their {@link companyKeysOf}. */
+  /**
+   * People with this name key and this company key among their {@link companyKeysOf}, compared
+   * without spaces: a domain runs "Acme Robotics" together as acmerobotics.com.
+   */
   withNameAt(nameKey: string, companyKey: string): Promise<readonly string[]>;
   /** People with this name key and this normalised phone number. */
   withNameAndPhone(nameKey: string, phone: string): Promise<readonly string[]>;
