@@ -116,15 +116,15 @@ describe("the same people across every source", () => {
   };
   const people: Person[] = [];
   const index: PeopleIndex = {
-    withIdentifier: (kind, value) =>
+    withIdentifier: async (kind, value) =>
       people.filter((p) => (kind === "email" ? p.emails : p.linkedin).has(value)).map((p) => p.id),
-    withNameAt: (name, company) =>
+    withNameAt: async (name, company) =>
       people.filter((p) => p.name === name && p.companies.has(company)).map((p) => p.id),
-    withNameAndPhone: (name, phone) =>
+    withNameAndPhone: async (name, phone) =>
       people.filter((p) => p.name === name && p.phones.has(phone)).map((p) => p.id),
   };
-  const apply = (record: ContactRecord) => {
-    const plan = planImport(index, record);
+  const apply = async (record: ContactRecord) => {
+    const plan = await planImport(index, record);
     if (plan.action === "skip") return plan;
     let person = plan.action === "update" ? people.find((p) => p.id === plan.personId) : undefined;
     if (!person) {
@@ -156,7 +156,7 @@ describe("the same people across every source", () => {
       "vcard/contacts-4.0.vcf",
       "outlook/contacts.csv",
     ]) {
-      for (const record of importContactFile(await fixture(path)).records) apply(record);
+      for (const record of importContactFile(await fixture(path)).records) await apply(record);
     }
     const names = people.map((p) => p.name).sort();
     expect(names).toEqual([

@@ -23,14 +23,17 @@ import {
   workDomain,
 } from "./normalize";
 
-/** What the store answers about people already known. Only live people: never one merged away. */
+/**
+ * What the store answers about people already known. Only live people: never one merged away.
+ * Asynchronous, so any database can answer.
+ */
 export interface PeopleIndex {
   /** People holding this identifier. */
-  withIdentifier(kind: StrongIdentifierKind, value: string): readonly string[];
+  withIdentifier(kind: StrongIdentifierKind, value: string): Promise<readonly string[]>;
   /** People with this name key and this company key among their {@link companyKeysOf}. */
-  withNameAt(nameKey: string, companyKey: string): readonly string[];
+  withNameAt(nameKey: string, companyKey: string): Promise<readonly string[]>;
   /** People with this name key and this normalised phone number. */
-  withNameAndPhone(nameKey: string, phone: string): readonly string[];
+  withNameAndPhone(nameKey: string, phone: string): Promise<readonly string[]>;
 }
 
 /** Why a record went to a person, kept with the change so the person can see it and undo it. */
@@ -116,7 +119,7 @@ export function recordKeys(record: ContactRecord): RecordKeys {
 }
 
 /** Decide where a record goes. */
-export function planImport(index: PeopleIndex, record: ContactRecord): ImportPlan {
+export async function planImport(index: PeopleIndex, record: ContactRecord): Promise<ImportPlan> {
   const keys = recordKeys(record);
   const strong = keys.identifiers.filter(
     (id): id is Identifier & { kind: StrongIdentifierKind } => id.kind !== "phone",
@@ -128,7 +131,7 @@ export function planImport(index: PeopleIndex, record: ContactRecord): ImportPla
   // Rule 1: shared identifiers. Count how many of the record's identifiers each person holds.
   const found = new Map<string, { reason: MatchReason; count: number }>();
   for (const id of strong) {
-    for (const personId of unique(index.withIdentifier(id.kind, id.value))) {
+    for (const personId of unique(await index.withIdentifier(id.kind, id.value))) {
       const seen = found.get(personId);
       if (seen) seen.count += 1;
       else found.set(personId, { reason: { by: id.kind, value: id.value }, count: 1 });
@@ -152,7 +155,7 @@ export function planImport(index: PeopleIndex, record: ContactRecord): ImportPla
     // Rule 2: same name at the same company.
     const atCompany = new Map<string, MatchReason>();
     for (const company of keys.companyKeys) {
-      for (const personId of index.withNameAt(keys.nameKey, company)) {
+      for (const personId of await index.withNameAt(keys.nameKey, company)) {
         if (!atCompany.has(personId)) {
           atCompany.set(personId, { by: "name_and_company", name: keys.nameKey, company });
         }
@@ -165,7 +168,7 @@ export function planImport(index: PeopleIndex, record: ContactRecord): ImportPla
     const withPhone = new Map<string, MatchReason>();
     for (const id of keys.identifiers) {
       if (id.kind !== "phone") continue;
-      for (const personId of index.withNameAndPhone(keys.nameKey, id.value)) {
+      for (const personId of await index.withNameAndPhone(keys.nameKey, id.value)) {
         if (!withPhone.has(personId)) {
           withPhone.set(personId, { by: "name_and_phone", name: keys.nameKey, phone: id.value });
         }

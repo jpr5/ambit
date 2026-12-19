@@ -6,9 +6,9 @@ const fixture = (name: string) =>
   Bun.file(new URL(`../../../fixtures/vcard/${name}`, import.meta.url)).text();
 
 const nobodyKnown: PeopleIndex = {
-  withIdentifier: () => [],
-  withNameAt: () => [],
-  withNameAndPhone: () => [],
+  withIdentifier: async () => [],
+  withNameAt: async () => [],
+  withNameAndPhone: async () => [],
 };
 
 describe("an Apple Contacts export (vCard 3.0)", async () => {
@@ -41,8 +41,8 @@ describe("an Apple Contacts export (vCard 3.0)", async () => {
     expect(records[1]?.displayName).toBe("Ada Park");
   });
 
-  test("each card becomes a new person when nobody is known yet", () => {
-    const plans = records.map((record) => planImport(nobodyKnown, record));
+  test("each card becomes a new person when nobody is known yet", async () => {
+    const plans = await Promise.all(records.map((record) => planImport(nobodyKnown, record)));
     expect(plans.map((plan) => plan.action)).toEqual(["create", "create", "create"]);
     const first = plans[0];
     if (first?.action !== "create") throw new Error("expected a create");

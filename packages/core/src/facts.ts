@@ -82,15 +82,31 @@ const DATED: ReadonlySet<FactKind> = new Set(["birthday", "anniversary"]);
  */
 export function normalizeFactValue(kind: FactKind, value: string): string | null {
   if (DATED.has(kind)) return normalizeDate(value);
-  const tidy = value.replace(/\s+/g, " ").trim();
+  // Notes keep their lines; everything else is one line.
+  const tidy =
+    kind === "note"
+      ? value
+          .replace(/\r\n?/g, "\n")
+          .replace(/[^\S\n]+/g, " ")
+          .replace(/ *\n */g, "\n")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim()
+      : value.replace(/\s+/g, " ").trim();
   return tidy === "" ? null : tidy;
 }
 
 /**
- * What makes two facts the same fact: the kind and the value, ignoring case and spacing. A birthday
- * of "March 3" and one of "--03-03" are the same fact.
+ * What makes two facts the same fact: the kind and the value, ignoring case and spacing. For dates,
+ * the month and day: "March 3", "--03-03" and "1985-03-03" are the same birthday.
  */
 export function factKey(kind: FactKind, value: string): string | null {
   const normal = normalizeFactValue(kind, value);
-  return normal === null ? null : `${kind}:${normal.toLowerCase()}`;
+  if (normal === null) return null;
+  if (DATED.has(kind)) return `${kind}:--${normal.slice(-5)}`;
+  return `${kind}:${normal.replace(/\s+/g, " ").toLowerCase()}`;
+}
+
+/** Whether `candidate` says more than `current` about the same date: it has the year. */
+export function isMoreSpecificDate(current: string, candidate: string): boolean {
+  return current.startsWith("--") && !candidate.startsWith("--");
 }

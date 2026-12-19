@@ -35,13 +35,13 @@ function indexOf(people: Known[]): PeopleIndex {
     };
   });
   return {
-    withIdentifier: (kind, value) =>
+    withIdentifier: async (kind, value) =>
       norm
         .filter((p) => (kind === "email" ? p.emails.includes(value) : p.linkedin === value))
         .map((p) => p.id),
-    withNameAt: (name, company) =>
+    withNameAt: async (name, company) =>
       norm.filter((p) => p.name === name && p.companies.includes(company)).map((p) => p.id),
-    withNameAndPhone: (name, phone) =>
+    withNameAndPhone: async (name, phone) =>
       norm.filter((p) => p.name === name && p.phones.includes(phone)).map((p) => p.id),
   };
 }
@@ -51,15 +51,15 @@ function contact(fields: Partial<ContactRecord>): ContactRecord {
 }
 
 describe("planImport", () => {
-  test("a record with nothing to go on is skipped", () => {
-    expect(planImport(indexOf([]), contact({}))).toEqual({
+  test("a record with nothing to go on is skipped", async () => {
+    expect(await planImport(indexOf([]), contact({}))).toEqual({
       action: "skip",
       why: "nothing_to_identify",
     });
   });
 
-  test("a new person when nobody matches", () => {
-    const plan = planImport(
+  test("a new person when nobody matches", async () => {
+    const plan = await planImport(
       indexOf([{ id: "p1", name: "Ada Park", emails: ["ada@example.com"] }]),
       contact({ displayName: "Sam Rivera", emails: ["Sam@Example.org"] }),
     );
@@ -69,8 +69,8 @@ describe("planImport", () => {
     expect(plan.lookalikes).toEqual([]);
   });
 
-  test("the same email is the same person, whatever the case", () => {
-    const plan = planImport(
+  test("the same email is the same person, whatever the case", async () => {
+    const plan = await planImport(
       indexOf([{ id: "p1", name: "Sam Rivera", emails: ["sam@example.org"] }]),
       contact({ displayName: "Samuel Rivera", emails: ["  SAM@example.org "] }),
     );
@@ -82,8 +82,8 @@ describe("planImport", () => {
     });
   });
 
-  test("the same LinkedIn profile is the same person, however the address is written", () => {
-    const plan = planImport(
+  test("the same LinkedIn profile is the same person, however the address is written", async () => {
+    const plan = await planImport(
       indexOf([{ id: "p1", name: "Sam Rivera", linkedin: "https://www.linkedin.com/in/samrivera/" }]),
       contact({ displayName: "Sam Rivera", linkedinUrl: "uk.linkedin.com/in/SamRivera?trk=x" }),
     );
@@ -94,8 +94,8 @@ describe("planImport", () => {
     });
   });
 
-  test("a record holding two known people's identifiers merges them, keeping the reason", () => {
-    const plan = planImport(
+  test("a record holding two known people's identifiers merges them, keeping the reason", async () => {
+    const plan = await planImport(
       indexOf([
         { id: "work", name: "Sam Rivera", emails: ["sam@example.org"] },
         { id: "home", name: "Sam R", emails: ["sam.rivera@gmail.com"] },
@@ -109,8 +109,8 @@ describe("planImport", () => {
     });
   });
 
-  test("the person holding more of the record's identifiers is kept", () => {
-    const plan = planImport(
+  test("the person holding more of the record's identifiers is kept", async () => {
+    const plan = await planImport(
       indexOf([
         { id: "thin", name: "Sam", emails: ["sam@example.org"] },
         {
@@ -129,8 +129,8 @@ describe("planImport", () => {
     expect(plan).toMatchObject({ action: "update", personId: "full", merges: [{ personId: "thin" }] });
   });
 
-  test("the same name at the same company is the same person", () => {
-    const plan = planImport(
+  test("the same name at the same company is the same person", async () => {
+    const plan = await planImport(
       indexOf([{ id: "p1", name: "Dr. José Núñez", companies: ["Acme, Inc."] }]),
       contact({ displayName: "jose nunez", roles: [{ company: "ACME", title: "CTO" }] }),
     );
@@ -141,20 +141,22 @@ describe("planImport", () => {
     });
   });
 
-  test("a work email's domain counts as the company, a personal one does not", () => {
+  test("a work email's domain counts as the company, a personal one does not", async () => {
     const known = indexOf([{ id: "p1", name: "Ada Park", emails: ["ada@acme.co.uk"] }]);
-    expect(planImport(known, contact({ displayName: "Ada Park", roles: [{ company: "Acme Ltd", title: null }] }))).toMatchObject({
+    expect(await planImport(known, contact({ displayName: "Ada Park", roles: [{ company: "Acme Ltd", title: null }] }))).toMatchObject({
       action: "update",
       personId: "p1",
     });
     const personal = indexOf([{ id: "p1", name: "Ada Park", emails: ["ada.park@gmail.com"] }]);
-    expect(planImport(personal, contact({ displayName: "Ada Park", roles: [{ company: "Gmail", title: null }] })).action).toBe(
-      "create",
+    const plan = await planImport(
+      personal,
+      contact({ displayName: "Ada Park", roles: [{ company: "Gmail", title: null }] }),
     );
+    expect(plan.action).toBe("create");
   });
 
-  test("two people fitting equally make a new person and are named, never guessed between", () => {
-    const plan = planImport(
+  test("two people fitting equally make a new person and are named, never guessed between", async () => {
+    const plan = await planImport(
       indexOf([
         { id: "a", name: "Chris Lee", companies: ["Acme"] },
         { id: "b", name: "Chris Lee", companies: ["Acme"] },
@@ -164,13 +166,13 @@ describe("planImport", () => {
     expect(plan).toMatchObject({ action: "create", lookalikes: ["a", "b"] });
   });
 
-  test("the same name alone is never enough", () => {
-    const plan = planImport(indexOf([{ id: "p1", name: "Chris Lee" }]), contact({ displayName: "Chris Lee" }));
+  test("the same name alone is never enough", async () => {
+    const plan = await planImport(indexOf([{ id: "p1", name: "Chris Lee" }]), contact({ displayName: "Chris Lee" }));
     expect(plan).toMatchObject({ action: "create", lookalikes: [] });
   });
 
-  test("the same name and phone number is the same person", () => {
-    const plan = planImport(
+  test("the same name and phone number is the same person", async () => {
+    const plan = await planImport(
       indexOf([{ id: "p1", name: "Chris Lee", phones: ["+1 (415) 555-0100"] }]),
       contact({ displayName: "Chris Lee", phones: ["+1 415 555 0100"] }),
     );
@@ -181,19 +183,19 @@ describe("planImport", () => {
     });
   });
 
-  test("a phone number alone never matches: offices share them", () => {
-    const plan = planImport(
+  test("a phone number alone never matches: offices share them", async () => {
+    const plan = await planImport(
       indexOf([{ id: "p1", name: "Front Desk", phones: ["+1 415 555 0100"] }]),
       contact({ displayName: "Chris Lee", phones: ["+1 415 555 0100"] }),
     );
     expect(plan.action).toBe("create");
   });
 
-  test("importing the same record twice lands on the same person", () => {
+  test("importing the same record twice lands on the same person", async () => {
     const record = contact({ displayName: "Sam Rivera", emails: ["sam@example.org"] });
-    const first = planImport(indexOf([]), record);
+    const first = await planImport(indexOf([]), record);
     expect(first.action).toBe("create");
-    const again = planImport(indexOf([{ id: "p1", name: "Sam Rivera", emails: ["sam@example.org"] }]), record);
+    const again = await planImport(indexOf([{ id: "p1", name: "Sam Rivera", emails: ["sam@example.org"] }]), record);
     expect(again).toMatchObject({ action: "update", personId: "p1", merges: [] });
   });
 });

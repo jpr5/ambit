@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { factKey, normalizeDate, normalizeFactValue } from "../src";
+import { factKey, isMoreSpecificDate, normalizeDate, normalizeFactValue } from "../src";
 
 describe("normalizeDate", () => {
   test.each([
@@ -30,8 +30,21 @@ describe("factKey", () => {
     expect(factKey("birthday", "March 3")).toBe(factKey("birthday", "--03-03"));
   });
 
+  test("a birthday with the year and one without are the same fact", () => {
+    expect(factKey("birthday", "1985-03-03")).toBe(factKey("birthday", "March 3"));
+    expect(isMoreSpecificDate("--03-03", "1985-03-03")).toBe(true);
+    expect(isMoreSpecificDate("1985-03-03", "--03-03")).toBe(false);
+  });
+
   test("case and spacing do not make a new fact", () => {
     expect(factKey("preference", "Prefers  oat milk")).toBe(factKey("preference", "prefers oat milk"));
+  });
+
+  test("a note keeps its lines, but spacing still does not make a new fact", () => {
+    expect(normalizeFactValue("note", "Met at the meetup.  \r\n  Likes oat milk.\n\n\n\nCall in May.")).toBe(
+      "Met at the meetup.\nLikes oat milk.\n\nCall in May.",
+    );
+    expect(factKey("note", "a\nb")).toBe(factKey("note", "a  b"));
   });
 
   test("a birthday that is not a date is not a fact", () => {

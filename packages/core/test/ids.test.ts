@@ -11,7 +11,10 @@ test("a UUIDv7 carries its time, version and variant", () => {
 });
 
 test("later IDs sort after earlier ones", () => {
-  const random = (bytes: Uint8Array) => crypto.getRandomValues(bytes);
+  const random = (bytes: Uint8Array) => {
+    crypto.getRandomValues(bytes as Uint8Array<ArrayBuffer>);
+    return bytes;
+  };
   const ids = [1, 2, 3, 1_000, 1_000_000].map((ms) => uuidv7(() => 1_766_000_000_000 + ms, random));
   expect([...ids].sort()).toEqual(ids);
 });
