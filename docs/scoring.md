@@ -27,9 +27,10 @@ rewards a newsletter; two-way contact is what separates a relationship from a ma
 
 ## Your judgement wins
 
-A score is a starting point. You will be able to pin someone's score, or mark them close, distant,
-or not to be suggested, and Ambit will keep your choice over the formula. (This comes with the
-store, in v0.2.)
+A score is a starting point. `ambit pin <person> <0-100>` fixes someone's score, and the formula
+never overrides it; the explanation then starts with "Pinned at …" so you can tell. `ambit closeness
+<person> close|distant|never` records how close you are, and people marked distant or never are not
+suggested for getting back in touch. `clear` undoes either.
 
 ## Going cold
 
@@ -38,3 +39,6 @@ past two years, and the silence now is at least 3 times your usual gap between c
 60 days. "Usual" is the median gap, so one long holiday does not skew it.
 
 > You were usually in touch every 7 days; it has been 60 days since 2026-10-19.
+
+`ambit reconnect` (and the `reconnect_suggestions` tool) lists these, strongest first, ranked by how
+strong the relationship was when you were last in touch.

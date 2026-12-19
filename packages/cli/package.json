@@ -1,6 +1,6 @@
 {
   "name": "@ambit/cli",
-  "version": "0.1.0-dev",
+  "version": "0.2.0-dev",
   "description": "The ambit command: import contacts, ask about your network, and serve it to AI clients over MCP.",
   "license": "Elastic-2.0",
   "type": "module",
@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@ambit/core": "workspace:*",
+    "@ambit/google": "workspace:*",
     "@ambit/importers": "workspace:*",
     "@ambit/mcp": "workspace:*",
     "@ambit/store": "workspace:*"

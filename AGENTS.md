@@ -35,6 +35,9 @@ the real thing fails. Every bug fix gets a regression test that fails before the
 **Every derived fact explains itself.** A merge, a score, a suggestion or a captured fact records why
 it exists and where it came from, and the person can undo it.
 
+**Tokens live in the keychain**, through the `Secrets` port (`Bun.secrets` locally), never in the
+database, a log or an error message.
+
 **Use open source, don't build it**, when a maintained library already does the job.
 
 ## Layout
@@ -44,10 +47,11 @@ it exists and where it came from, and the person can undo it.
 | `packages/core` | `@ambit/core`: the model, normalising, matching people, relationship scores, IDs, facts. No I/O. |
 | `packages/importers` | `@ambit/importers`: vCard, LinkedIn, Google Contacts and Outlook files into records the core understands. |
 | `packages/store` | `@ambit/store`: the database, on SQLite or Postgres. Every query is scoped by tenant and owner. |
+| `packages/google` | `@ambit/google`: Google sign-in (loopback, PKCE, the person's own client), Gmail headers and Calendar into interactions. Tested against a local fake Google, never the real one. |
 | `packages/mcp` | `@ambit/mcp`: the MCP server over stdio, and its tools. |
 | `packages/cli` | `@ambit/cli`: the `ambit` command. `bun run build` compiles it to `dist/ambit`. |
 | `fixtures/` | Invented sample files for tests, in each source's real layout. |
-| `docs/` | How things work: matching, scoring. |
+| `docs/` | How things work: matching, scoring, sync. |
 
 ## Before a pull request
 

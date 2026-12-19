@@ -122,13 +122,66 @@ describe("ambit", () => {
     send({ jsonrpc: "2.0", method: "notifications/initialized" });
     send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
     send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_person", arguments: { name: "ada" } } });
+    send({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "remember_fact",
+        arguments: { name: "Sam Rivera", kind: "preference", value: "Takes coffee black", quote: "Sam drinks it black" },
+      },
+    });
     await proc.stdin.end();
     const lines = (await new Response(proc.stdout).text()).trim().split("\n").map((l) => JSON.parse(l));
     expect(await proc.exited).toBe(0);
-    expect(lines.map((l) => l.id)).toEqual([1, 2, 3]);
+    expect(lines.map((l) => l.id)).toEqual([1, 2, 3, 4]);
     expect(lines[0].result.serverInfo.name).toBe("ambit");
-    expect(lines[1].result.tools).toHaveLength(4);
+    expect(lines[1].result.tools.map((t: { name: string }) => t.name)).toContain("remember_fact");
     expect(lines[2].result.content[0].text).toContain("Ada Park");
+    expect(lines[3].result.structuredContent).toMatchObject({ saved: true });
+
+    // What the conversation captured waits for review on the command line, and each step undoes.
+    const facts = await ambit(db, "facts", "--json");
+    const [captured] = JSON.parse(facts.stdout);
+    expect(captured).toMatchObject({ personName: "Sam Rivera", value: "Takes coffee black", quote: "Sam drinks it black" });
+    expect((await ambit(db, "remove-fact", captured.factId)).stdout).toContain("restore-fact");
+    expect((await ambit(db, "person", "Sam Rivera")).stdout).not.toContain("coffee");
+    expect((await ambit(db, "restore-fact", captured.factId)).code).toBe(0);
+    expect((await ambit(db, "confirm-fact", captured.factId)).stdout).toBe("Confirmed.\n");
+    expect((await ambit(db, "facts")).stdout).toBe("Nothing to review.\n");
+    expect((await ambit(db, "person", "Sam Rivera")).stdout).toContain("Preference: Takes coffee black\n");
+    expect((await ambit(db, "confirm-fact", "no-such-fact")).code).toBe(2);
+  });
+
+  test("tags, closeness and pins, by name", async () => {
+    const db = freshDb();
+    await ambit(db, "import", `${FIXTURES}vcard/apple-3.0.vcf`);
+    expect((await ambit(db, "tag", "Sam Rivera", "Investor")).stdout).toBe('Tagged Sam Rivera "Investor".\n');
+    expect((await ambit(db, "tags")).stdout).toBe("Investor (1)\n");
+    expect((await ambit(db, "tags", "investor")).stdout).toStartWith("Sam Rivera");
+    expect((await ambit(db, "closeness", "Sam Rivera", "never")).stdout).toBe("Marked Sam Rivera never to suggest.\n");
+    expect((await ambit(db, "pin", "Sam Rivera", "80")).stdout).toBe("Pinned at 80.\n");
+    const page = (await ambit(db, "person", "Sam Rivera")).stdout;
+    expect(page).toContain("Tags: Investor");
+    expect(page).toContain("Relationship: 80/100. Pinned at 80.");
+    expect(page).toContain("Marked: do not suggest");
+    expect(JSON.parse((await ambit(db, "top", "--json")).stdout)[0]).toMatchObject({ name: "Sam Rivera", score: 80 });
+    expect((await ambit(db, "pin", "Sam Rivera", "200")).code).toBe(2);
+    expect((await ambit(db, "untag", "Sam Rivera", "investor")).stdout).toBe('Took "investor" off.\n');
+  });
+
+  test("connecting Google needs the person's own OAuth client, and says how to get one", async () => {
+    const db = freshDb();
+    const bare = await ambit(db, "connect", "google");
+    expect(bare.code).toBe(2);
+    expect(bare.stderr).toContain("--client-file");
+    const wrong = join(mkdtempSync(join(tmpdir(), "ambit-cli-")), "client.json");
+    await Bun.write(wrong, JSON.stringify({ something: "else" }));
+    const refused = await ambit(db, "connect", "google", "--client-file", wrong);
+    expect(refused.code).toBe(2);
+    expect(refused.stderr).toContain('"Desktop app"');
+    expect((await ambit(db, "connections")).stdout).toBe("Nothing connected. Start with: ambit connect google\n");
+    expect((await ambit(db, "sync")).code).toBe(2);
   });
 });
 

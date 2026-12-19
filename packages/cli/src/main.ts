@@ -8,11 +8,24 @@
 import { mkdirSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { parseArgs } from "node:util";
+import {
+  connectGoogle,
+  disconnectGoogle,
+  GoogleAuthError,
+  keychainSecrets,
+  type OAuthClient,
+  type Secrets,
+  type SyncReport,
+  syncConnection,
+} from "@ambit/google";
 import { UnrecognizedContactFileError } from "@ambit/importers";
+import type { Scope } from "@ambit/core";
 import { describeReason, personText, serveStdio } from "@ambit/mcp";
 import {
   AmbitStore,
   backupDatabase,
+  type Closeness,
+  type Connection,
   type ExportFormat,
   exportPeople,
   listBackups,
@@ -40,12 +53,35 @@ Commands:
                                Everyone, as json (default), csv or vcard.
   backup                       Save today's backup beside the database; the newest 7 are kept.
   restore <backup-file>        Put a backup back. The current database is saved first.
-  mcp                          Serve your network to an AI client over MCP (stdio).
+  top                          Your strongest relationships, from mail and meetings, with why.
+  reconnect                    People you were in regular touch with who have gone quiet.
+  facts                        What was captured from conversations, waiting for you to review.
+  confirm-fact <fact-id>       Keep a captured fact.
+  remove-fact <fact-id>        Remove a fact. It stays removed, whatever adds it again.
+  restore-fact <fact-id>       Undo a removal.
+  tag <person> <tag>           Tag someone. untag <person> <tag> takes it off.
+  tags [tag]                   Every tag, or the people with one.
+  closeness <person> <close|distant|never|clear>
+                               How close you are; "never" means never suggest them.
+  pin <person> <0-100|clear>   Fix someone's score, whatever the mail says.
+
+  connect google [--client-file FILE]
+                               Sign in to Google with your own OAuth client (a "Desktop app"
+                               client's JSON file, or AMBIT_GOOGLE_CLIENT_ID and
+                               AMBIT_GOOGLE_CLIENT_SECRET). Reads mail headers and your calendar.
+  sync                         Sync every connected account now.
+  connections                  Connected accounts and how their last sync went.
+  disconnect <account> [--forget]
+                               Stop syncing an account and sign out. --forget also removes
+                               every interaction it brought in.
+
+  mcp [--no-sync]              Serve your network to an AI client over MCP (stdio). Connected
+                               accounts sync in the background while it runs.
   where                        Show where the database is.
 
 Options:
   --db <path>     The database file. Default: AMBIT_DB, or your system's app data folder.
-  --json          Machine-readable output for people, person, at and merges.
+  --json          Machine-readable output for people, person, at, merges, top, reconnect, facts.
   -h, --help      This help.
   -v, --version   The version.
 `;
@@ -66,7 +102,103 @@ async function openStore(path: string) {
   return { store, scope: await store.localScope() };
 }
 
-export async function run(argv: string[]): Promise<number> {
+async function findPerson(store: AmbitStore, scope: Scope, query: string) {
+  if (query === "") throw new UsageError("Name a person, or give their id.");
+  const byId = await store.getPerson(scope, query);
+  if (byId) return { person: byId, several: [] as PersonSummary[] };
+  const found = await store.searchPeople(scope, query, 20);
+  if (found.length === 0) throw new UsageError(`Nobody matches "${query}".`);
+  if (found.length > 1) return { person: null, several: found };
+  const person = found[0] ? await store.getPerson(scope, found[0].id) : null;
+  if (!person) throw new UsageError(`Nobody matches "${query}".`);
+  return { person, several: [] as PersonSummary[] };
+}
+
+/** One person, or a list of the people a name fits and exit code 1. */
+async function onePerson(store: AmbitStore, scope: Scope, query: string) {
+  const { person, several } = await findPerson(store, scope, query);
+  if (person) return person;
+  print(`Several people match "${query}"; give an id:`);
+  for (const p of several) print(`  ${summaryLine(p)}`);
+  return null;
+}
+
+/** The person's own OAuth client: Google's downloaded JSON, or two environment variables. */
+async function oauthClient(file: string | undefined): Promise<OAuthClient> {
+  if (file) {
+    const handle = Bun.file(file);
+    if (!(await handle.exists())) throw new UsageError(`No file at ${file}`);
+    const json = JSON.parse(await handle.text()) as Record<string, { client_id?: string; client_secret?: string }>;
+    const client = json.installed ?? json.web;
+    if (!client?.client_id || !client.client_secret) {
+      throw new UsageError(`${file} is not an OAuth client file: download the JSON for a "Desktop app" client.`);
+    }
+    return { clientId: client.client_id, clientSecret: client.client_secret };
+  }
+  const clientId = process.env.AMBIT_GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.AMBIT_GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    throw new UsageError(
+      "Ambit signs in with your own Google OAuth client. Create a \"Desktop app\" client in Google Cloud " +
+        "(see docs/sync.md), then run: ambit connect google --client-file <downloaded.json>",
+    );
+  }
+  return { clientId, clientSecret };
+}
+
+function openBrowser(url: string) {
+  process.stderr.write(`Opening Google sign-in in your browser. If it does not open, visit:\n${url}\n`);
+  if (process.env.AMBIT_BROWSER === "none") return;
+  const command =
+    process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler", url] : ["xdg-open", url];
+  try {
+    Bun.spawn(command, { stdout: "ignore", stderr: "ignore" });
+  } catch {
+    // The address is printed above.
+  }
+}
+
+function syncLine(account: string, report: SyncReport): string {
+  const m = report.mail;
+  const c = report.meetings;
+  const parts = [
+    `${m.messages} messages (${m.skipped} lists or automated)`,
+    `${c.events} calendar events`,
+    `${m.added + c.added} new interactions`,
+    `${m.newPeople + c.newPeople} people added`,
+  ];
+  return `${account}: ${parts.join(", ")}.${report.complete ? "" : " More to read: run ambit sync again."}`;
+}
+
+async function syncAll(store: AmbitStore, scope: Scope, secrets: Secrets, quiet = false): Promise<number> {
+  const accounts = (await store.connections(scope)).filter((c) => c.provider === "google" && c.status !== "disconnected");
+  let failed = 0;
+  for (const connection of accounts) {
+    try {
+      const report = await syncConnection(
+        store,
+        scope,
+        secrets,
+        connection,
+        quiet ? {} : { onProgress: (line) => void process.stderr.write(`  ${line}\n`) },
+      );
+      if (!quiet) print(syncLine(connection.account, report));
+    } catch (e) {
+      failed++;
+      process.stderr.write(`ambit: ${connection.account}: ${e instanceof Error ? e.message : String(e)}\n`);
+    }
+  }
+  return failed;
+}
+
+function connectionLine(c: Connection): string {
+  const when = c.lastSyncedAt ? `last synced ${new Date(c.lastSyncedAt).toISOString().slice(0, 16).replace("T", " ")}` : "not synced yet";
+  return `${c.account} (${c.provider}): ${c.status}, ${when}${c.lastError ? `. ${c.lastError}` : ""}`;
+}
+
+const CLOSENESS: Record<string, Closeness | null> = { close: "close", distant: "distant", never: "do_not_suggest", clear: null };
+
+export async function run(argv: string[], options: { secrets?: Secrets } = {}): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -75,6 +207,9 @@ export async function run(argv: string[]): Promise<number> {
       json: { type: "boolean", default: false },
       format: { type: "string" },
       out: { type: "string" },
+      "client-file": { type: "string" },
+      forget: { type: "boolean", default: false },
+      "no-sync": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
       version: { type: "boolean", short: "v", default: false },
     },
@@ -148,21 +283,137 @@ export async function run(argv: string[]): Promise<number> {
         return 0;
       }
       case "person": {
-        const query = args.join(" ");
-        if (query === "") throw new UsageError("Name a person, or give their id.");
-        let person = await store.getPerson(scope, query);
-        if (!person) {
-          const found = await store.searchPeople(scope, query, 20);
-          if (found.length === 0) throw new UsageError(`Nobody matches "${query}".`);
-          if (found.length > 1) {
-            print(`Several people match "${query}":`);
-            for (const p of found) print(`  ${summaryLine(p)}`);
-            return 1;
-          }
-          person = found[0] ? await store.getPerson(scope, found[0].id) : null;
-        }
-        if (!person) throw new UsageError(`Nobody matches "${query}".`);
+        const person = await onePerson(store, scope, args.join(" "));
+        if (!person) return 1;
         print(values.json ? JSON.stringify(person, null, 2) : personText(person));
+        return 0;
+      }
+      case "top": {
+        const people = await store.strongest(scope, 25);
+        if (values.json) print(JSON.stringify(people, null, 2));
+        else if (people.length === 0) print("No scores yet. Connect mail and calendar: ambit connect google");
+        else for (const p of people) print(`${String(p.score).padStart(3)}  ${summaryLine(p)}\n     ${p.explanation}`);
+        return 0;
+      }
+      case "reconnect": {
+        const people = await store.reconnectSuggestions(scope, 15);
+        if (values.json) print(JSON.stringify(people, null, 2));
+        else if (people.length === 0) print("Nobody you regularly talk to has gone quiet.");
+        else for (const p of people) print(`${summaryLine(p)}\n  ${p.why}`);
+        return 0;
+      }
+      case "facts": {
+        const items = await store.factsToReview(scope, 200);
+        if (values.json) print(JSON.stringify(items, null, 2));
+        else if (items.length === 0) print("Nothing to review.");
+        else {
+          for (const i of items) {
+            print(`${i.factId}  ${i.personName ?? "(no name)"}: ${i.kind.replace("_", " ")} "${i.value}"${i.quote ? `  (from "${i.quote}")` : ""}`);
+          }
+          print("Keep one with: ambit confirm-fact <id>. Remove one with: ambit remove-fact <id>");
+        }
+        return 0;
+      }
+      case "confirm-fact":
+      case "remove-fact":
+      case "restore-fact": {
+        const [factId] = args;
+        if (!factId) throw new UsageError("Give the fact id (see: ambit facts, or ambit person <name> --json).");
+        const done =
+          command === "confirm-fact"
+            ? await store.confirmFact(scope, factId)
+            : command === "remove-fact"
+              ? await store.removeFact(scope, factId)
+              : await store.restoreFact(scope, factId);
+        if (!done) throw new UsageError(`No fact ${factId} to ${command.replace("-fact", "")}.`);
+        print(
+          command === "confirm-fact"
+            ? "Confirmed."
+            : command === "remove-fact"
+              ? `Removed. It will not come back from an import or a conversation. Undo with: ambit restore-fact ${factId}`
+              : "Restored.",
+        );
+        return 0;
+      }
+      case "tag":
+      case "untag": {
+        const [who, ...tagWords] = args;
+        const tag = tagWords.join(" ");
+        if (!who || !tag) throw new UsageError(`Usage: ambit ${command} <person> <tag>`);
+        const person = await onePerson(store, scope, who);
+        if (!person) return 1;
+        if (command === "tag") {
+          const result = await store.tag(scope, person.id, tag);
+          print(result.added ? `Tagged ${person.name ?? person.id} "${result.tag}".` : `Already tagged "${result.tag}".`);
+        } else {
+          print((await store.untag(scope, person.id, tag)) ? `Took "${tag}" off.` : `Not tagged "${tag}".`);
+        }
+        return 0;
+      }
+      case "tags": {
+        const tag = args.join(" ");
+        if (tag) {
+          const people = await store.peopleTagged(scope, tag);
+          if (values.json) print(JSON.stringify(people, null, 2));
+          else if (people.length === 0) print(`Nobody is tagged "${tag}".`);
+          else for (const p of people) print(summaryLine(p));
+        } else {
+          const tags = await store.tags(scope);
+          if (values.json) print(JSON.stringify(tags, null, 2));
+          else if (tags.length === 0) print("No tags yet. Add one with: ambit tag <person> <tag>");
+          else for (const t of tags) print(`${t.name} (${t.people})`);
+        }
+        return 0;
+      }
+      case "closeness": {
+        const [who, level] = args;
+        if (!who || !level || !(level in CLOSENESS)) throw new UsageError("Usage: ambit closeness <person> <close|distant|never|clear>");
+        const person = await onePerson(store, scope, who);
+        if (!person) return 1;
+        await store.setCloseness(scope, person.id, CLOSENESS[level] ?? null);
+        print(level === "clear" ? "Cleared." : `Marked ${person.name ?? person.id} ${level === "never" ? "never to suggest" : level}.`);
+        return 0;
+      }
+      case "pin": {
+        const [who, value] = args;
+        const score = value === "clear" ? null : Number(value);
+        if (!who || value === undefined || (score !== null && !(Number.isInteger(score) && score >= 0 && score <= 100))) {
+          throw new UsageError("Usage: ambit pin <person> <0-100|clear>");
+        }
+        const person = await onePerson(store, scope, who);
+        if (!person) return 1;
+        await store.pinScore(scope, person.id, score);
+        print(score === null ? "Unpinned; the score comes from mail and meetings again." : `Pinned at ${score}.`);
+        return 0;
+      }
+      case "connect": {
+        const [provider] = args;
+        if (provider !== "google") throw new UsageError("Usage: ambit connect google [--client-file FILE]");
+        const client = await oauthClient(values["client-file"]);
+        const connection = await connectGoogle(store, scope, options.secrets ?? keychainSecrets(), client, { open: openBrowser });
+        print(`Connected ${connection.account}. Reading mail headers and your calendar now; this can take a while the first time.`);
+        return (await syncAll(store, scope, options.secrets ?? keychainSecrets())) > 0 ? 1 : 0;
+      }
+      case "sync": {
+        const connections = await store.connections(scope);
+        if (connections.length === 0) throw new UsageError("Nothing connected. Start with: ambit connect google");
+        return (await syncAll(store, scope, options.secrets ?? keychainSecrets())) > 0 ? 1 : 0;
+      }
+      case "connections": {
+        const connections = await store.connections(scope);
+        if (values.json) print(JSON.stringify(connections, null, 2));
+        else if (connections.length === 0) print("Nothing connected. Start with: ambit connect google");
+        else for (const c of connections) print(connectionLine(c));
+        return 0;
+      }
+      case "disconnect": {
+        const [account] = args;
+        const connection = (await store.connections(scope)).find((c) => c.account === account?.trim().toLowerCase());
+        if (!connection) throw new UsageError(`No connected account ${account ?? ""} (see: ambit connections).`);
+        const { forgotten } = await disconnectGoogle(store, scope, options.secrets ?? keychainSecrets(), connection, {
+          forget: values.forget,
+        });
+        print(`Disconnected ${connection.account} and signed out.${values.forget ? ` Removed ${forgotten} interactions it brought in.` : ""}`);
         return 0;
       }
       case "merges": {
@@ -201,9 +452,27 @@ export async function run(argv: string[]): Promise<number> {
         } else process.stdout.write(text);
         return 0;
       }
-      case "mcp":
+      case "mcp": {
+        const secrets = options.secrets ?? keychainSecrets();
+        const hasAccounts = (await store.connections(scope)).some((c) => c.status === "connected");
+        let timer: ReturnType<typeof setInterval> | undefined;
+        if (hasAccounts && !values["no-sync"]) {
+          // Quiet: stdout carries only the protocol; problems go to stderr, which clients log.
+          let running = false;
+          const tick = async () => {
+            if (running) return;
+            running = true;
+            await syncAll(store, scope, secrets, true).finally(() => {
+              running = false;
+            });
+          };
+          setTimeout(tick, 5_000);
+          timer = setInterval(tick, 30 * 60_000);
+        }
         await serveStdio({ store, scope }, { name: "ambit", version: pkg.version });
+        if (timer) clearInterval(timer);
         return 0;
+      }
       default:
         throw new UsageError(`Unknown command "${command}". See: ambit --help`);
     }
@@ -217,6 +486,10 @@ if (import.meta.main) {
     (code) => process.exit(code),
     (e: unknown) => {
       const usage = e instanceof UsageError || e instanceof UnrecognizedContactFileError;
+      if (e instanceof GoogleAuthError) {
+        process.stderr.write(`ambit: ${e.message}\n`);
+        process.exit(1);
+      }
       process.stderr.write(`ambit: ${e instanceof Error ? e.message : String(e)}\n`);
       process.exit(usage ? 2 : 1);
     },

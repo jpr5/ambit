@@ -11,7 +11,7 @@ import { ToolInputError, type ToolContext, TOOLS } from "./tools";
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const;
 
 const INSTRUCTIONS =
-  "Ambit holds the user's own network of contacts: who they know, where those people work, how the user knows them, and facts such as birthdays. Use search_people or people_at_company to find people, then get_person for one person's details and where each detail came from. Everything here is the user's private data: use it to answer them, and do not share it elsewhere without being asked.";
+  "Ambit holds the user's own network of contacts: who they know, where those people work, how the user knows them, how often they are in touch, and facts such as birthdays. Use search_people or people_at_company to find people, then get_person for one person's details and where each detail came from; strongest_relationships and reconnect_suggestions for who they are close to and who has gone quiet. When the user tells you something about a person they know (a birthday, a child's name, a move, a new job), save it with remember_fact, quoting their words; when they say something is wrong, forget_fact. Save only what the user said, never your own guesses. What you save is held as captured until they confirm it. Everything here is the user's private data: use it to answer them, and do not share it elsewhere without being asked.";
 
 type JsonRpcId = string | number;
 type Request = { jsonrpc: "2.0"; id?: JsonRpcId; method: string; params?: Record<string, unknown> };

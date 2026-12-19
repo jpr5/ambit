@@ -3,9 +3,10 @@
 Know the people you know, on your own computer.
 
 Ambit is a personal network database. It imports your contacts, matches the same person across every
-source, and answers questions about your network through any AI client that speaks
-[MCP](https://modelcontextprotocol.io): "who do I know at Example Robotics?", "what do I know about
-Sam?". Everything lives in one SQLite file you own.
+source, learns who you are in touch with from your mail and calendar, and answers questions about
+your network through any AI client that speaks [MCP](https://modelcontextprotocol.io): "who do I know
+at Example Robotics?", "what do I know about Sam?", "who haven't I talked to in a while?". Everything
+lives in one SQLite file you own.
 
 **Status: early development.** No release yet; build it from source. What works today:
 
@@ -13,6 +14,13 @@ Sam?". Everything lives in one SQLite file you own.
   sends after December 20, 2026), and Google Contacts and Outlook CSV. Ambit recognises the format.
 - **Match** the same person across sources, and say why: same email, same LinkedIn profile, same name
   at the same company. Merges can be split again. [How matching works](docs/matching.md).
+- **Sync** Gmail headers and Google Calendar with your own OAuth client: who you write to, who
+  writes back, who you meet. Never a message body. [What it reads and how](docs/sync.md).
+- **Score** each relationship from recent, frequent, two-way contact, say what each score rests on,
+  and suggest people who have gone quiet. Pin a score or say someone is never to be suggested.
+  [How scoring works](docs/scoring.md).
+- **Capture** what you tell your AI client about people ("Sam's birthday is March 3"). It is held for
+  you to confirm or remove, and a removed fact stays removed. Tag people and add notes.
 - **Ask** from the command line, or from Claude and other MCP clients.
 - **Export** to JSON, CSV or vCard, and **back up** daily.
 
@@ -31,16 +39,28 @@ bun run build                      # makes dist/ambit, a single binary
 ./dist/ambit at "Example Robotics"
 ```
 
-Run `ambit --help` for every command: `merges`, `merge`, `split`, `export`, `backup`, `restore`,
-`where`.
+Connect your mail and calendar, then ask who you are closest to and who has gone quiet:
+
+```sh
+./dist/ambit connect google --client-file ~/Downloads/client_secret.json   # see docs/sync.md
+./dist/ambit top
+./dist/ambit reconnect
+./dist/ambit facts                 # what conversations captured, for you to confirm or remove
+```
+
+Run `ambit --help` for every command.
 
 Your database lives in your system's app data folder (`ambit where` shows it), or wherever `--db`
 or `AMBIT_DB` points.
 
 ## Use it from Claude
 
-Ambit's MCP server gives your AI client four read-only tools: `search_people`, `get_person`,
-`people_at_company` and `network_summary`.
+Ambit's MCP server gives your AI client tools to read your network: `search_people`, `get_person`,
+`people_at_company`, `network_summary`, `strongest_relationships`, `reconnect_suggestions`,
+`people_tagged` and `facts_to_review`. It also gives it a few tools that write, each marked as such
+for your client: `remember_fact`, `add_note`, `tag_person` and `set_closeness`, which only add and
+hold what they add as captured for you to review, and `forget_fact`, which a client should ask you
+about first. While it runs, connected accounts sync in the background.
 
 **Claude Desktop:** add this to `claude_desktop_config.json`, with the full path to your binary:
 
@@ -64,11 +84,11 @@ Any other MCP client: run `ambit mcp`; it speaks MCP over stdio.
 
 | Release | What |
 | --- | --- |
-| v0.1 | File imports, matching people, the store, read-only MCP tools, CLI, export, backups (here, apart from a release) |
-| v0.2 | Gmail and Google Calendar, relationship scores in the store, notes and tags, facts captured from conversation |
-| v0.3 | Microsoft 365, meeting briefs, reconnect suggestions, the local view, a Claude desktop extension |
+| v0.1 | File imports, matching people, the store, read-only MCP tools, CLI, export, backups (built) |
+| v0.2 | Gmail and Google Calendar, relationship scores, reconnect suggestions, notes and tags, facts captured from conversation (built) |
+| v0.3 | Microsoft 365, meeting briefs, the local view for reviewing what was captured, a Claude desktop extension |
 
-Relationship scoring already exists in the core: [how it works](docs/scoring.md).
+Nothing is released yet: build from source.
 
 ## How it is built
 
@@ -81,7 +101,8 @@ applications can embed it.
 | --- | --- |
 | [`packages/core`](packages/core) | The model, normalising, matching people, relationship scores, IDs and facts. No I/O. |
 | [`packages/importers`](packages/importers) | vCard, LinkedIn, Google Contacts and Outlook files into records the core understands |
-| [`packages/store`](packages/store) | The database: people, identifiers, roles, facts, merges and splits, export and backups |
+| [`packages/store`](packages/store) | The database: people, identifiers, roles, facts, merges and splits, interactions, scores, tags, export and backups |
+| [`packages/google`](packages/google) | Signing in to Google on your own computer, and syncing Gmail headers and Calendar |
 | [`packages/mcp`](packages/mcp) | The MCP server and its tools |
 | [`packages/cli`](packages/cli) | The `ambit` command |
 
