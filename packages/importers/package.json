@@ -8,7 +8,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@ambit/core": "workspace:*"
+    "@ambit/core": "workspace:*",
+    "csv-parse": "^7.0.3"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."
