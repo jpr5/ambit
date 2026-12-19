@@ -1,0 +1,17 @@
+{
+  "name": "@ambit/mcp",
+  "version": "0.0.0",
+  "description": "Ambit's MCP server: questions about your network, from any MCP client.",
+  "license": "Elastic-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ambit/core": "workspace:*",
+    "@ambit/store": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  }
+}
