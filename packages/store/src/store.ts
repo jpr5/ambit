@@ -368,6 +368,13 @@ export class AmbitStore {
             [...s, name, joined(company), joined(company)],
           ),
         ),
+      hasName: async (personId: string) =>
+        (
+          await tx.all(
+            "SELECT id FROM people WHERE tenant_id = ? AND owner_id = ? AND id = ? AND name_key IS NOT NULL",
+            [...s, personId],
+          )
+        ).length > 0,
       withNameAndPhone: async (name: string, phone: string) =>
         ids(
           await tx.all(

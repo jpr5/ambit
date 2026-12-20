@@ -46,6 +46,37 @@ const received = (id: string, from: string, daysAgo: number) =>
   );
 
 describe.each(drivers)("on $name", (driver) => {
+  test("a name that arrives after the address still finds the person it belongs to", async () => {
+    const { store, scope } = await freshStore(driver);
+    await store.importFile(scope, {
+      label: "role.vcf",
+      text: "BEGIN:VCARD\nVERSION:3.0\nFN:Dana Reed\nORG:Example\nTITLE:Head of Design\nEND:VCARD\n",
+    });
+    const mail = await store.connect(scope, "google", "me@example.com");
+    await store.recordInteractions(scope, mail.sourceId, [
+      sent("m1", "dana@example.com", 10),
+    ]);
+    expect((await store.stats(scope)).people).toBe(2);
+    await store.recordInteractions(scope, mail.sourceId, [
+      received("m2", "Dana Reed <dana@example.com>", 9),
+    ]);
+    const dana = await store.searchPeople(scope, "Dana Reed");
+    expect(dana).toHaveLength(1);
+    const view = await store.getPerson(scope, dana[0]?.id ?? "");
+    expect(view?.roles).toEqual([
+      { company: "Example", title: "Head of Design" },
+    ]);
+    const [merge] = await store.listMerges(scope);
+
+    // Split by hand, they stay apart however much mail follows.
+    await store.split(scope, merge?.id ?? "");
+    await store.recordInteractions(scope, mail.sourceId, [
+      received("m3", "Dana Reed <dana@example.com>", 8),
+    ]);
+    expect(await store.searchPeople(scope, "Dana Reed")).toHaveLength(2);
+    await store.close();
+  });
+
   test("mail you sent adds people; mail from strangers does not; mail from people you know counts", async () => {
     const { store, scope } = await freshStore(driver);
     await importAll(store, scope);

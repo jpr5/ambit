@@ -51,6 +51,7 @@ function indexOf(people: Known[]): PeopleIndex {
             ),
         )
         .map((p) => p.id),
+    hasName: async (id) => norm.some((p) => p.id === id && p.name !== ""),
     withNameAndPhone: async (name, phone) =>
       norm
         .filter((p) => p.name === name && p.phones.includes(phone))

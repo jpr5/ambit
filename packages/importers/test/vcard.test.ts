@@ -8,6 +8,7 @@ const fixture = (name: string) =>
 const nobodyKnown: PeopleIndex = {
   withIdentifier: async () => [],
   withNameAt: async () => [],
+  hasName: async () => false,
   withNameAndPhone: async () => [],
 };
 

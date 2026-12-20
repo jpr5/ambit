@@ -90,6 +90,10 @@ test("shared and role mailboxes are told from people", () => {
     "Support@example.org",
     "billing+eu@example.net",
     "info@example.com",
+    "all@example.com",
+    "everyone@example.org",
+    "notetaker@example.net",
+    "fred@fireflies.ai",
   ]) {
     expect(isSharedMailbox(email)).toBe(true);
   }
@@ -98,6 +102,8 @@ test("shared and role mailboxes are told from people", () => {
     "sam.support@example.com",
     "opsahl@example.com",
     "helen@example.net",
+    "fred@example.com",
+    "allie@example.com",
   ]) {
     expect(isSharedMailbox(email)).toBe(false);
   }
@@ -285,6 +291,26 @@ describe("interactionFromEvent", () => {
       subject: "Roadmap review",
       counterparts: [{ email: "sam@example.org", name: "Sam Rivera" }],
       mayCreatePeople: true,
+    });
+  });
+
+  // Found on a real calendar: a room invited as an ordinary account came out the strongest
+  // relationship, with the everyone list and a note-taking bot close behind.
+  test("a numbered room, an everyone list and a note-taking bot are not people", () => {
+    const found = interactionFromEvent(
+      event({
+        attendees: [
+          { email: "me@example.com", self: true, response: "accepted" },
+          { email: "sam@example.org", name: "Sam Rivera" },
+          { email: "boston-1@example.com", response: "needsAction" },
+          { email: "all@example.com", name: "All Example" },
+          { email: "fred@fireflies.ai" },
+        ],
+      }),
+      ME,
+    );
+    expect(found).toMatchObject({
+      counterparts: [{ email: "sam@example.org", name: "Sam Rivera" }],
     });
   });
 

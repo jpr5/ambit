@@ -143,6 +143,7 @@ describe("the same people across every source", () => {
       people
         .filter((p) => p.name === name && p.companies.has(company))
         .map((p) => p.id),
+    hasName: async (id) => people.some((p) => p.id === id && p.name !== ""),
     withNameAndPhone: async (name, phone) =>
       people
         .filter((p) => p.name === name && p.phones.has(phone))

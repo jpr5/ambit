@@ -121,11 +121,23 @@ export function isAutomatedAddress(email: string): boolean {
  * privacy@ or sent to a vendor's support@ is not a relationship with someone.
  */
 const SHARED =
-  /^(info|contact|contactus|hello|hi|team|office|admin|administrator|support|supportmail|help|helpdesk|service|customerservice|customer-service|care|sales|marketing|billing|accounting|accounts|finance|invoices?|payments|ops|operations|devops|engops|it|security|privacy|legal|compliance|abuse|hostmaster|webmaster|noc|dmarc|hr|people|careers|jobs|recruiting|talent|press|media|pr|partners|partnerships|feedback|enquiries|inquiries|events|community)([+].*)?$/;
+  /^(info|contact|contactus|hello|hi|team|office|admin|administrator|support|supportmail|help|helpdesk|service|customerservice|customer-service|care|sales|marketing|billing|accounting|accounts|finance|invoices?|payments|ops|operations|devops|engops|it|security|privacy|legal|compliance|abuse|hostmaster|webmaster|noc|dmarc|hr|people|careers|jobs|recruiting|talent|press|media|pr|partners|partnerships|feedback|enquiries|inquiries|events|community|all|all-?hands|everyone|everybody|staff|notetaker|note-taker)([+].*)?$/;
+
+/** Note-taking bots that join meetings under a person's name. */
+const MEETING_BOTS = new Set(["fred@fireflies.ai"]);
+
+/**
+ * A meeting room invited as an ordinary account: a place and a number, such as `boston-1`. Calendars
+ * mark a room only when it was set up as one.
+ */
+const NUMBERED_ROOM = /^\p{L}+-\d{1,2}$/u;
 
 /** Whether an address is a shared or role mailbox rather than one person's. */
 export function isSharedMailbox(email: string): boolean {
-  return SHARED.test(email.slice(0, email.indexOf("@")).toLowerCase());
+  return (
+    SHARED.test(email.slice(0, email.indexOf("@")).toLowerCase()) ||
+    MEETING_BOTS.has(email.toLowerCase())
+  );
 }
 
 /** Whether an address can stand for a person in your network. */
@@ -307,7 +319,9 @@ export function interactionFromEvent(
     return { skipped: `${people.length} attendees` };
   const counterparts = people.flatMap((a) => {
     const email = normalizeEmail(a.email);
-    return email && isPersonAddress(email)
+    return email &&
+      isPersonAddress(email) &&
+      !NUMBERED_ROOM.test(email.slice(0, email.indexOf("@")))
       ? [{ email, name: a.name?.trim() || null }]
       : [];
   });

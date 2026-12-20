@@ -11,6 +11,8 @@ Strongest first. The first rule that decides, wins.
 1. **A shared email address or LinkedIn profile is the same person.** Addresses are compared
    lower-cased; LinkedIn profiles are compared as `https://www.linkedin.com/in/<handle>`, whatever
    country subdomain, query string or trailing slash they were written with.
+   When a record is the first to name someone known only by an address, rule 3 is asked then, so a
+   bare `sam@acme.com` finds the Sam Rivera at Acme you already had as soon as his name arrives.
 2. **When one record carries identifiers of two people already known apart, they are one person.**
    They are merged into the one holding more of the record's identifiers, and the identifier that
    tied them is kept as the reason.

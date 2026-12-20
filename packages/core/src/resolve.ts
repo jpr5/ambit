@@ -8,6 +8,8 @@
  * 1. A shared email address or LinkedIn profile is the same person. When one record carries
  *    identifiers of two people already known apart, it proves they are one, and they are merged,
  *    with the identifier that tied them recorded as the reason.
+ *    When the record is the first to name them, rule 2 is asked then, so someone first seen as a
+ *    bare address still finds the entry their name belongs to.
  * 2. Otherwise, the same name at the same company is the same person, when exactly one person fits.
  * 3. Otherwise, the same name and the same phone number is the same person, when exactly one fits.
  * 4. Otherwise, a new person. Two or more people fitting rule 2 or 3 also makes a new person, and the
@@ -40,6 +42,8 @@ export interface PeopleIndex {
   withNameAt(nameKey: string, companyKey: string): Promise<readonly string[]>;
   /** People with this name key and this normalised phone number. */
   withNameAndPhone(nameKey: string, phone: string): Promise<readonly string[]>;
+  /** Whether this person already has a name. */
+  hasName(personId: string): Promise<boolean>;
 }
 
 /** Why a record went to a person, kept with the change so the person can see it and undo it. */
@@ -168,32 +172,29 @@ export async function planImport(
     const ranked = [...found.entries()].sort((a, b) => b[1].count - a[1].count);
     const [keep, ...rest] = ranked;
     if (!keep) throw new Error("unreachable: found is not empty");
+    const merges = rest.map(([personId, { reason }]) => ({
+      personId,
+      matchedBy: reason,
+    }));
+    if (keys.nameKey !== null && !(await index.hasName(keep[0]))) {
+      const named = await sameNameAtCompany(index, keys.nameKey, keys);
+      for (const personId of found.keys()) named.delete(personId);
+      const [only] = named;
+      if (only && named.size === 1)
+        merges.push({ personId: only[0], matchedBy: only[1] });
+    }
     return {
       action: "update",
       personId: keep[0],
       matchedBy: keep[1].reason,
-      merges: rest.map(([personId, { reason }]) => ({
-        personId,
-        matchedBy: reason,
-      })),
+      merges,
       keys,
     };
   }
 
   if (keys.nameKey !== null) {
     // Rule 2: same name at the same company.
-    const atCompany = new Map<string, MatchReason>();
-    for (const company of keys.companyKeys) {
-      for (const personId of await index.withNameAt(keys.nameKey, company)) {
-        if (!atCompany.has(personId)) {
-          atCompany.set(personId, {
-            by: "name_and_company",
-            name: keys.nameKey,
-            company,
-          });
-        }
-      }
-    }
+    const atCompany = await sameNameAtCompany(index, keys.nameKey, keys);
     const fit = decide(atCompany, keys);
     if (fit) return fit;
 
@@ -219,6 +220,22 @@ export async function planImport(
   }
 
   return { action: "create", keys, lookalikes: [] };
+}
+
+/** Everyone with this name at one of the record's companies, and which company tied them. */
+async function sameNameAtCompany(
+  index: PeopleIndex,
+  name: string,
+  keys: RecordKeys,
+): Promise<Map<string, MatchReason>> {
+  const people = new Map<string, MatchReason>();
+  for (const company of keys.companyKeys) {
+    for (const personId of await index.withNameAt(name, company)) {
+      if (!people.has(personId))
+        people.set(personId, { by: "name_and_company", name, company });
+    }
+  }
+  return people;
 }
 
 /** One candidate: update it. Several: a new person, naming them. None: no decision here. */

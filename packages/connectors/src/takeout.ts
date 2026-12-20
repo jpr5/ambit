@@ -336,7 +336,9 @@ export async function importTakeout(
       skip(
         result.skipped.startsWith("label ")
           ? "promotions, social, updates, forums, spam or trash"
-          : result.skipped.replace(/^\d+ recipients$/, "too many recipients"),
+          : result.skipped
+              .replace(/^\d+ recipients$/, "too many recipients")
+              .replace(/^precedence .*$/, "mailing list"),
       );
     else found.push(result);
   }
@@ -347,7 +349,8 @@ export async function importTakeout(
     for (const event of read.events) {
       events++;
       const result = interactionFromEvent(event, me);
-      if ("skipped" in result) skip(result.skipped);
+      if ("skipped" in result)
+        skip(result.skipped.replace(/^\d+ attendees$/, "too many attendees"));
       else found.push(result);
     }
   }

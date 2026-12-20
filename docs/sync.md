@@ -134,6 +134,8 @@ The rules live in `packages/core/src/mail.ts` and are the same everywhere Ambit 
   `support@`, `info@` or `billing@`, is left out of mail and meetings, so copying your team's alias
   doesn't make it a relationship. Someone who writes from one (a founder on `info@`) isn't picked
   up that way; add them as a contact.
+- **Rooms, everyone lists and note-taking bots are not people**, even when a calendar lists them as
+  ordinary guests: `boston-1@`, `all@`, `notetaker@`.
 - **Meetings** count for everyone who came, and can add them. Rooms, people who declined,
   cancelled and all-day events, meetings you declined, and meetings of more than 15 people are left
   out. Meetings in the next two weeks become each person's "next meeting".
