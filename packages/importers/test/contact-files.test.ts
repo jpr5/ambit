@@ -139,10 +139,10 @@ describe("the same people across every source", () => {
       people
         .filter((p) => (kind === "email" ? p.emails : p.linkedin).has(value))
         .map((p) => p.id),
-    withNameAt: async (name, company) =>
+    withName: async (name) =>
       people
-        .filter((p) => p.name === name && p.companies.has(company))
-        .map((p) => p.id),
+        .filter((p) => p.name === name)
+        .map((p) => ({ id: p.id, companies: [...p.companies], domains: [] })),
     hasName: async (id) => people.some((p) => p.id === id && p.name !== ""),
     withNameAndPhone: async (name, phone) =>
       people

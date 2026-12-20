@@ -6,8 +6,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import { importContactFile } from "@ambit/importers";
-import { exportPeople } from "../src";
-import { drivers, fixture, freshStore, importAll } from "./helpers";
+import { AmbitStore, exportPeople } from "../src";
+import {
+  drivers,
+  fixture,
+  freshStore,
+  importAll,
+  steppingClock,
+} from "./helpers";
 
 describe.each(drivers)("on $name", (driver) => {
   test("every fixture imports into six people, each once", async () => {
@@ -151,6 +157,64 @@ describe.each(drivers)("on $name", (driver) => {
       expect((await store.peopleAt(scope, company)).map((p) => p.name)).toEqual(
         ["Dana Reed", "Lee Moss"],
       );
+    await store.close();
+  });
+
+  test("a firm whose domain is not its name is learned from someone known both ways", async () => {
+    const { store, scope } = await freshStore(driver);
+    await store.importFile(scope, {
+      label: "connections.vcf",
+      text: "BEGIN:VCARD\nVERSION:3.0\nFN:Dana Reed\nORG:Example Xavier LLP\nTITLE:Partner\nEND:VCARD\n",
+    });
+    const mail = await store.connect(scope, "google", "me@example.com");
+    const sent = (id: string, to: string) => ({
+      externalId: id,
+      kind: "email" as const,
+      direction: "sent" as const,
+      at: Date.UTC(2026, 11, 1),
+      subject: id,
+      counterparts: [
+        {
+          email: to.split(" <")[1]?.slice(0, -1) ?? to,
+          name: to.split(" <")[0] ?? null,
+        },
+      ],
+      mayCreatePeople: true,
+    });
+    await store.recordInteractions(scope, mail.sourceId, [
+      sent("m1", "Dana Reed <dana@exlaw.example>"),
+      sent("m2", "Lee Moss <lee@exlaw.example>"),
+    ]);
+    expect(await store.searchPeople(scope, "Dana Reed")).toHaveLength(1);
+    expect(
+      (await store.peopleAt(scope, "Example Xavier")).map((p) => p.name),
+    ).toEqual(["Dana Reed", "Lee Moss"]);
+    await store.close();
+  });
+
+  test("matching again joins people an older version left apart, and never undoes a split", async () => {
+    const db = await driver.open();
+    const store = await AmbitStore.open(db, { now: steppingClock() });
+    const scope = await store.localScope();
+    await store.importFile(scope, {
+      label: "a.vcf",
+      text: "BEGIN:VCARD\nVERSION:3.0\nFN:Dana Reed\nORG:Example Xavier\nEND:VCARD\n",
+    });
+    await store.importFile(scope, {
+      label: "b.vcf",
+      text: "BEGIN:VCARD\nVERSION:3.0\nFN:Dana Reedx\nEMAIL:dana@exlaw.example\nEND:VCARD\n",
+    });
+    // What an older version left: two people with one name, never matched.
+    await db.run(
+      "UPDATE people SET display_name = 'Dana Reed', name_key = 'dana reed' WHERE name_key = 'dana reedx'",
+    );
+    expect(await store.searchPeople(scope, "Dana Reed")).toHaveLength(2);
+    expect(await store.rematch(scope)).toEqual({ merged: 1 });
+    expect(await store.searchPeople(scope, "Dana Reed")).toHaveLength(1);
+    expect(await store.rematch(scope)).toEqual({ merged: 0 });
+    const [merge] = await store.listMerges(scope);
+    await store.split(scope, merge?.id ?? "");
+    expect(await store.rematch(scope)).toEqual({ merged: 0 });
     await store.close();
   });
 

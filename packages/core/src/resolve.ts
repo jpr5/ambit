@@ -35,16 +35,20 @@ export interface PeopleIndex {
     kind: StrongIdentifierKind,
     value: string,
   ): Promise<readonly string[]>;
-  /**
-   * People with this name key and this company key among their {@link companyKeysOf}, compared
-   * without spaces: a domain runs "Acme Robotics" together as acmerobotics.com.
-   */
-  withNameAt(nameKey: string, companyKey: string): Promise<readonly string[]>;
+  /** People with this name key, with the companies and work domains each is known by. */
+  withName(nameKey: string): Promise<readonly NamedPerson[]>;
   /** People with this name key and this normalised phone number. */
   withNameAndPhone(nameKey: string, phone: string): Promise<readonly string[]>;
   /** Whether this person already has a name. */
   hasName(personId: string): Promise<boolean>;
 }
+
+/** Someone known by name: their companies' keys and their work email domains. */
+export type NamedPerson = {
+  id: string;
+  companies: readonly string[];
+  domains: readonly string[];
+};
 
 /** Why a record went to a person, kept with the change so the person can see it and undo it. */
 export type MatchReason =
@@ -228,14 +232,73 @@ async function sameNameAtCompany(
   name: string,
   keys: RecordKeys,
 ): Promise<Map<string, MatchReason>> {
+  return atSameCompany(name, keys, await index.withName(name));
+}
+
+/** The people among `candidates` who share a company with the record, and the company that ties each. */
+export function atSameCompany(
+  name: string,
+  keys: RecordKeys,
+  candidates: readonly NamedPerson[],
+): Map<string, MatchReason> {
   const people = new Map<string, MatchReason>();
-  for (const company of keys.companyKeys) {
-    for (const personId of await index.withNameAt(name, company)) {
-      if (!people.has(personId))
-        people.set(personId, { by: "name_and_company", name, company });
-    }
+  for (const person of candidates) {
+    const company = sharedCompany(keys, person);
+    if (company !== null)
+      people.set(person.id, { by: "name_and_company", name, company });
   }
   return people;
+}
+
+/**
+ * The company a record and a known person share, or null. Keys compare without spaces, since a domain
+ * runs "Acme Robotics" together as acmerobotics.com; a work domain also counts for a company it fits
+ * by a long prefix or by the company's initials ({@link domainFitsCompany}), as hklaw-style firm
+ * domains do. Each of these sits beside the same full name, never alone.
+ */
+function sharedCompany(keys: RecordKeys, person: NamedPerson): string | null {
+  const flat = (key: string) => key.replaceAll(" ", "");
+  const theirs = new Set([
+    ...person.companies.map(flat),
+    ...person.domains.flatMap((d) => {
+      const key = domainCompanyKey(d);
+      return key ? [flat(key)] : [];
+    }),
+  ]);
+  for (const key of keys.companyKeys) if (theirs.has(flat(key))) return key;
+  const recordDomains = keys.identifiers.flatMap((id) => {
+    const domain = id.kind === "email" ? workDomain(id.value) : null;
+    return domain ? [domain] : [];
+  });
+  for (const domain of recordDomains)
+    for (const company of person.companies)
+      if (domainFitsCompany(domain, company)) return company;
+  for (const domain of person.domains)
+    for (const key of keys.companyKeys)
+      if (domainFitsCompany(domain, key)) return key;
+  return null;
+}
+
+/**
+ * Whether a work domain plausibly belongs to a company, given the company's key: the same name run
+ * together, one a prefix of the other over at least five letters (flyfish.vc and Flyfish Partners),
+ * or a domain that starts with the initials of a name of two words or more (hk-style law firms).
+ * Only ever used beside other evidence: the same full name, or someone known by both.
+ */
+export function domainFitsCompany(domain: string, companyKey: string): boolean {
+  if (workDomain(`someone@${domain}`) === null) return false;
+  const label = domainCompanyKey(domain)?.replaceAll(" ", "");
+  const words = companyKey.split(" ").filter(Boolean);
+  const whole = words.join("");
+  if (!label || whole === "") return false;
+  if (label === whole) return true;
+  if (
+    Math.min(label.length, whole.length) >= 5 &&
+    (whole.startsWith(label) || label.startsWith(whole))
+  )
+    return true;
+  const initials = words.map((w) => w[0]).join("");
+  return words.length >= 2 && label.startsWith(initials);
 }
 
 /** One candidate: update it. Several: a new person, naming them. None: no decision here. */

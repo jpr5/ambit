@@ -20,7 +20,10 @@ Strongest first. The first rule that decides, wins.
    Names are compared without accents, case, punctuation, titles (Dr, Mr) or suffixes (Jr, PhD).
    Companies are compared without legal suffixes (Inc, Ltd, GmbH), and a work email's domain counts
    as a company (`acme` from `sam@acme.co.uk`). Spaces don't count, because a domain runs the words
-   together (`acmerobotics.com` is Acme Robotics). Personal mail providers such as Gmail never do.
+   together (`acmerobotics.com` is Acme Robotics). A domain also fits a company it shares a long
+   prefix with (`flyfish.vc` and Flyfish Partners), or that starts with the initials of a name of two
+   words or more, as law firms' domains often do. That looser fit only ever counts beside the same
+   full name. Personal mail providers such as Gmail never do.
 4. **The same name and the same phone number is the same person**, when exactly one fits.
 5. **Otherwise, a new person.** When two or more known people fit rule 3 or 4 equally, Ambit makes a
    new person rather than guess, and names the lookalikes so you can merge by hand.
@@ -41,3 +44,16 @@ needs two independent signals, or one identifier that belongs to exactly one per
 The plan carries the reason for every match and merge. The store, which is being built next, keeps
 it with each merge, and each identifier, role and fact remembers the person it was first recorded
 for, so a split puts everything back where it came from.
+
+## Matching again
+
+`ambit rematch` applies today's rules to people already in the database, for a network imported by
+an older version. It joins two people with the same full name at the same company when exactly one
+fits, records each merge with its reason, and never joins a pair that was split by hand.
+
+## Who works where
+
+`ambit at <company>` finds people by their roles and by work addresses at the company's domain. When
+someone has both a role at a company and an address at a domain that fits it, that domain is learned
+for the company: everyone else at the domain is then found too.
+

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   type ContactRecord,
+  companyKey,
   companyKeysOf,
   emptyContact,
   nameKey,
@@ -9,6 +10,7 @@ import {
   normalizePhone,
   type PeopleIndex,
   planImport,
+  workDomain,
 } from "../src";
 
 /** A person as a store holds them: the raw values a store would keep and index. */
@@ -32,6 +34,7 @@ function indexOf(people: Known[]): PeopleIndex {
       linkedin: p.linkedin ? normalizeLinkedInUrl(p.linkedin) : null,
       phones: (p.phones ?? []).flatMap((x) => normalizePhone(x) ?? []),
       companies: companyKeysOf(p.companies ?? [], emails),
+      roleCompanies: (p.companies ?? []).map(companyKey),
     };
   });
   return {
@@ -41,16 +44,14 @@ function indexOf(people: Known[]): PeopleIndex {
           kind === "email" ? p.emails.includes(value) : p.linkedin === value,
         )
         .map((p) => p.id),
-    withNameAt: async (name, company) =>
+    withName: async (name) =>
       norm
-        .filter(
-          (p) =>
-            p.name === name &&
-            p.companies.some(
-              (key) => key.replaceAll(" ", "") === company.replaceAll(" ", ""),
-            ),
-        )
-        .map((p) => p.id),
+        .filter((p) => p.name === name)
+        .map((p) => ({
+          id: p.id,
+          companies: p.roleCompanies,
+          domains: p.emails.flatMap((e) => workDomain(e) ?? []),
+        })),
     hasName: async (id) => norm.some((p) => p.id === id && p.name !== ""),
     withNameAndPhone: async (name, phone) =>
       norm

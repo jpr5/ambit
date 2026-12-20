@@ -33,6 +33,10 @@ import {
   companyKey as toCompanyKey,
   uuidv7Generator,
   workDomain,
+  atSameCompany,
+  domainFitsCompany,
+  type NamedPerson,
+  type RecordKeys,
 } from "@ambit/core";
 import { type ContactFileFormat, importContactFile } from "@ambit/importers";
 import type { SqlDriver } from "./driver";
@@ -355,19 +359,17 @@ export class AmbitStore {
             [...s, kind, value],
           ),
         ),
-      withNameAt: async (name: string, company: string) =>
-        ids(
+      withName: async (name: string) => {
+        const named: NamedPerson[] = [];
+        for (const id of ids(
           await tx.all(
-            `SELECT p.id FROM people p
-             WHERE p.tenant_id = ? AND p.owner_id = ? AND p.merged_into IS NULL AND p.name_key = ?
-               AND (EXISTS (SELECT 1 FROM roles r JOIN companies c ON c.id = r.company_id
-                            WHERE r.person_id = p.id AND REPLACE(c.key, ' ', '') = ?)
-                 OR EXISTS (SELECT 1 FROM identifiers i
-                            WHERE i.person_id = p.id AND i.kind = 'email' AND REPLACE(i.company_key, ' ', '') = ?))
-             ORDER BY p.created_at, p.id`,
-            [...s, name, joined(company), joined(company)],
+            "SELECT id FROM people WHERE tenant_id = ? AND owner_id = ? AND merged_into IS NULL AND name_key = ? ORDER BY created_at, id",
+            [...s, name],
           ),
-        ),
+        ))
+          named.push(await this.namedPerson(tx, scope, id));
+        return named;
+      },
       hasName: async (personId: string) =>
         (
           await tx.all(
@@ -386,6 +388,89 @@ export class AmbitStore {
           ),
         ),
     };
+  }
+
+  /** One person's companies and work domains, as the matching rules compare them. */
+  private async namedPerson(
+    tx: SqlDriver,
+    scope: Scope,
+    id: string,
+  ): Promise<NamedPerson> {
+    const s = [scope.tenantId, scope.ownerId];
+    const companies = await tx.all<{ key: string }>(
+      `SELECT DISTINCT c.key FROM roles r JOIN companies c ON c.id = r.company_id
+       WHERE r.person_id = ? AND r.tenant_id = ? AND r.owner_id = ? ORDER BY c.key`,
+      [id, ...s],
+    );
+    const emails = await tx.all<{ value: string }>(
+      "SELECT value FROM identifiers WHERE person_id = ? AND kind = 'email' AND tenant_id = ? AND owner_id = ? ORDER BY value",
+      [id, ...s],
+    );
+    return {
+      id,
+      companies: companies.map((c) => c.key),
+      domains: [
+        ...new Set(
+          emails.flatMap((e) => {
+            const domain = workDomain(e.value);
+            return domain ? [domain] : [];
+          }),
+        ),
+      ],
+    };
+  }
+
+  /**
+   * Match people again with today's rules, for a network imported by an older version: two people
+   * with the same full name at the same company become one, when exactly one other fits. A pair that
+   * was split by hand is never joined again. Each merge is recorded and can be split.
+   */
+  async rematch(scope: Scope): Promise<{ merged: number }> {
+    const s = [scope.tenantId, scope.ownerId];
+    return this.db.transaction(async (tx) => {
+      let merged = 0;
+      const people = await tx.all<{ id: string; name_key: string }>(
+        "SELECT id, name_key FROM people WHERE tenant_id = ? AND owner_id = ? AND merged_into IS NULL AND name_key IS NOT NULL ORDER BY created_at, id",
+        s,
+      );
+      const index = this.index(scope, tx);
+      const gone = new Set<string>();
+      for (const person of people) {
+        if (gone.has(person.id)) continue;
+        const self = await this.namedPerson(tx, scope, person.id);
+        const keys: RecordKeys = {
+          nameKey: person.name_key,
+          identifiers: self.domains.map((d) => ({
+            kind: "email" as const,
+            value: `someone@${d}`,
+          })),
+          companyKeys: [
+            ...self.companies,
+            ...self.domains.flatMap((d) => {
+              const key = domainCompanyKey(d);
+              return key ? [key] : [];
+            }),
+          ],
+        };
+        const others = (await index.withName(person.name_key)).filter(
+          (p) => p.id !== person.id && !gone.has(p.id),
+        );
+        const fits = atSameCompany(person.name_key, keys, others);
+        const [only] = fits;
+        if (!only || fits.size !== 1) continue;
+        const [split] = await tx.all(
+          `SELECT id FROM merges WHERE tenant_id = ? AND owner_id = ? AND split_at IS NOT NULL
+             AND ((kept_person_id = ? AND merged_person_id = ?) OR (kept_person_id = ? AND merged_person_id = ?))`,
+          [...s, person.id, only[0], only[0], person.id],
+        );
+        if (split) continue;
+        // The person this pass started from is the older one: keep them.
+        await this.mergeInto(tx, scope, person.id, only[0], only[1]);
+        gone.add(only[0]);
+        merged++;
+      }
+      return { merged };
+    });
   }
 
   /** Import a contact file of any supported format. Importing the same file again changes nothing. */
@@ -1046,21 +1131,67 @@ export class AmbitStore {
     company: string,
     limit = 50,
   ): Promise<PersonSummary[]> {
-    const key = joined(toCompanyKey(company));
+    const name = toCompanyKey(company);
+    const key = joined(name);
     if (key === "") return [];
+    const domains = await this.learnedDomains(scope, name);
+    const atDomain = domains
+      .map(() => "i.value LIKE ? ESCAPE '\\'")
+      .join(" OR ");
     const rows = await this.db.all<{ id: string }>(
       `SELECT p.id FROM people p
        WHERE p.tenant_id = ? AND p.owner_id = ? AND p.merged_into IS NULL AND (
          EXISTS (SELECT 1 FROM roles r JOIN companies c ON c.id = r.company_id
                  WHERE r.person_id = p.id AND REPLACE(c.key, ' ', '') = ?)
-         OR EXISTS (SELECT 1 FROM identifiers i WHERE i.person_id = p.id AND REPLACE(i.company_key, ' ', '') = ?))
+         OR EXISTS (SELECT 1 FROM identifiers i WHERE i.person_id = p.id
+                    AND (REPLACE(i.company_key, ' ', '') = ?${domains.length > 0 ? ` OR (i.kind = 'email' AND (${atDomain}))` : ""})))
        ORDER BY p.display_name, p.id LIMIT ?`,
-      [scope.tenantId, scope.ownerId, key, key, limit],
+      [
+        scope.tenantId,
+        scope.ownerId,
+        key,
+        key,
+        ...domains.map((d) => `%@${d.replace(/[\\%_]/g, (c) => `\\${c}`)}`),
+        limit,
+      ],
     );
     return this.summaries(
       scope,
       rows.map((r) => r.id),
     );
+  }
+
+  /**
+   * Work domains learned for a company from people known both ways: a role at the company and an
+   * address at a domain that fits it ({@link domainFitsCompany}), as a law firm's initials do. A
+   * domain where people with roles work elsewhere (a shared or reused domain) is not learned.
+   */
+  private async learnedDomains(scope: Scope, name: string): Promise<string[]> {
+    const s = [scope.tenantId, scope.ownerId];
+    const key = joined(name);
+    const both = await this.db.all<{ value: string }>(
+      `SELECT DISTINCT i.value FROM identifiers i JOIN roles r ON r.person_id = i.person_id
+       JOIN companies c ON c.id = r.company_id
+       WHERE i.tenant_id = ? AND i.owner_id = ? AND i.kind = 'email' AND REPLACE(c.key, ' ', '') = ?`,
+      [...s, key],
+    );
+    const learned: string[] = [];
+    for (const domain of new Set(
+      both.flatMap((b) => workDomain(b.value) ?? []),
+    )) {
+      if (!domainFitsCompany(domain, name)) continue;
+      const elsewhere = await this.db.all(
+        `SELECT 1 AS one FROM identifiers i WHERE i.tenant_id = ? AND i.owner_id = ? AND i.kind = 'email'
+           AND i.value LIKE ? ESCAPE '\\'
+           AND EXISTS (SELECT 1 FROM roles r WHERE r.person_id = i.person_id)
+           AND NOT EXISTS (SELECT 1 FROM roles r JOIN companies c ON c.id = r.company_id
+                           WHERE r.person_id = i.person_id AND REPLACE(c.key, ' ', '') = ?)
+         LIMIT 1`,
+        [...s, `%@${domain.replace(/[\\%_]/g, (c) => `\\${c}`)}`, key],
+      );
+      if (elsewhere.length === 0) learned.push(domain);
+    }
+    return learned;
   }
 
   /** Everything known about one person. An ID merged away leads to the person it was merged into. */

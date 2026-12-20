@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   companyKey,
   domainCompanyKey,
+  domainFitsCompany,
   nameKey,
   normalizeEmail,
   normalizeLinkedInUrl,
@@ -79,6 +80,30 @@ describe("companyKey", () => {
     expect(companyKey("ACME Corporation")).toBe("acme");
     expect(companyKey("Société Générale S.A.")).toBe("societe generale s a");
     expect(companyKey("Inc")).toBe("inc");
+  });
+});
+
+describe("domainFitsCompany", () => {
+  test("a domain fits a company named the same, by a long prefix, or by its initials", () => {
+    expect(
+      domainFitsCompany(
+        "examplepartners.com",
+        companyKey("Example Partners LLC"),
+      ),
+    ).toBe(true);
+    expect(
+      domainFitsCompany("flyfish.example", companyKey("Flyfish Partners")),
+    ).toBe(true);
+    expect(
+      domainFitsCompany("exlaw.example", companyKey("Example Xavier LLP")),
+    ).toBe(true);
+    expect(
+      domainFitsCompany("jazz.example", companyKey("Student Outdoor Group")),
+    ).toBe(false);
+    expect(domainFitsCompany("acme.example", companyKey("Acme Robotics"))).toBe(
+      false,
+    );
+    expect(domainFitsCompany("gmail.com", companyKey("Gmail"))).toBe(false);
   });
 });
 

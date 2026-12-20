@@ -58,6 +58,7 @@ Commands:
   person <id or name>          Everything about one person, and where each detail came from.
   at <company>                 People who work or worked at a company.
   merges                       Merges in place, newest first, with why each happened.
+  rematch                      Match people again with today's rules, after upgrading Ambit.
   merge <keep-id> <other-id>   Merge two people by hand.
   split <merge-id>             Undo a merge.
   export [--format F] [--out FILE]
@@ -711,6 +712,15 @@ export async function run(
           }
           print("Undo one with: ambit split <merge-id>");
         }
+        return 0;
+      }
+      case "rematch": {
+        const { merged } = await store.rematch(scope);
+        print(
+          merged === 0
+            ? "Nothing new to match."
+            : `Matched ${merged === 1 ? "1 pair" : `${merged} pairs`} with today's rules. See them with: ambit merges`,
+        );
         return 0;
       }
       case "merge": {
