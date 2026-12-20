@@ -4,9 +4,9 @@
  * Three parts, each between 0 and 1 (docs/scoring.md has the reasoning):
  * - recency: how lately you were in touch, halving every 90 days;
  * - frequency: how often, over the past year, with recent contact counting more and meetings counting
- *   double, rising quickly at first and levelling off;
+ *   double, on a log scale up to a ceiling, so a hundred meetings still score above forty;
  * - two-way: whether contact goes both ways. Email you only send, or only receive, scores low; a
- *   meeting counts as both.
+ *   meeting counts as both; one side writing up to twice as much as the other is still fully two-way.
  *
  * The score is their weighted average, from 0 to 100. Interactions dated in the future (a meeting
  * next week) are not counted: they have not happened yet.
@@ -26,8 +26,10 @@ export type ScoreSettings = {
   weights: { recency: number; frequency: number; twoWay: number };
   recencyHalfLifeDays: number;
   frequencyHalfLifeDays: number;
-  /** The weighted count of interactions at which frequency reaches about 63%. */
-  frequencyScale: number;
+  /** The weighted count of interactions at which frequency reaches 1, on a log scale. */
+  frequencyCeiling: number;
+  /** The ratio of the smaller side to the larger at which contact counts as fully two-way. */
+  twoWayFull: number;
   meetingWeight: number;
   windowDays: number;
 };
@@ -36,7 +38,8 @@ export const DEFAULT_SCORE_SETTINGS: ScoreSettings = {
   weights: { recency: 0.4, frequency: 0.4, twoWay: 0.2 },
   recencyHalfLifeDays: 90,
   frequencyHalfLifeDays: 180,
-  frequencyScale: 12,
+  frequencyCeiling: 200,
+  twoWayFull: 0.5,
   meetingWeight: 2,
   windowDays: 365,
 };
@@ -92,14 +95,22 @@ export function scoreRelationship(
       emailsReceived++;
     }
   }
-  const frequency = 1 - Math.exp(-weighted / settings.frequencyScale);
+  const frequency = Math.min(
+    1,
+    Math.log1p(weighted) / Math.log1p(settings.frequencyCeiling),
+  );
 
   const outward = emailsSent + meetings;
   const inward = emailsReceived + meetings;
   const twoWay =
     Math.max(outward, inward) === 0
       ? 0
-      : Math.min(outward, inward) / Math.max(outward, inward);
+      : Math.min(
+          1,
+          Math.min(outward, inward) /
+            Math.max(outward, inward) /
+            settings.twoWayFull,
+        );
 
   const { weights } = settings;
   const total = weights.recency + weights.frequency + weights.twoWay;
@@ -169,6 +180,11 @@ export function explainScore(
 export type CoolingSettings = {
   /** Interactions needed in the lookback before a gap means anything. */
   minInteractions: number;
+  /**
+   * How long, from first contact to last, the relationship must have run: a few busy weeks with a
+   * vendor are a finished project, not a relationship gone quiet.
+   */
+  minSpanDays: number;
   /** How many times the usual gap counts as going cold. */
   gapFactor: number;
   /** Never cold before this many quiet days, however often you usually talk. */
@@ -178,6 +194,7 @@ export type CoolingSettings = {
 
 export const DEFAULT_COOLING_SETTINGS: CoolingSettings = {
   minInteractions: 4,
+  minSpanDays: 90,
   gapFactor: 3,
   minQuietDays: 60,
   lookbackDays: 730,
@@ -207,6 +224,8 @@ export function coolingOff(
     .filter((at) => at <= now && at >= since)
     .sort((a, b) => a - b);
   if (times.length < settings.minInteractions) return null;
+  if (((times.at(-1) ?? 0) - (times[0] ?? 0)) / DAY < settings.minSpanDays)
+    return null;
   const gaps = times.slice(1).map((at, i) => (at - (times[i] ?? at)) / DAY);
   const sorted = [...gaps].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);

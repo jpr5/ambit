@@ -90,6 +90,34 @@ describe("scoreRelationship", () => {
     expect(recencyOnly.score).toBe(Math.round(100 * 0.5 ** (100 / 90)));
   });
 
+  // Found on a real mailbox: a teammate with 45 meetings and an email scored 99, the CEO with 395
+  // meetings and 684 emails scored 94. Everyone active looked the same.
+  test("much more contact scores higher than a good amount, and writing more than you is still two-way", () => {
+    const meetings = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        at: daysAgo(1 + (i % 300)),
+        kind: "meeting" as const,
+        direction: "both" as const,
+      }));
+    const some = scoreRelationship(
+      [...meetings(45), { at: daysAgo(2), kind: "email", direction: "sent" }],
+      NOW,
+    );
+    const lots = scoreRelationship(
+      [
+        ...meetings(395),
+        ...thread(684, 0.5).map((i, n) => ({
+          ...i,
+          direction: n % 3 === 0 ? ("sent" as const) : ("received" as const),
+        })),
+      ],
+      NOW,
+    );
+    expect(lots.score).toBeGreaterThan(some.score + 5);
+    expect(lots.parts.twoWay).toBe(1);
+    expect(some.score).toBeLessThan(95);
+  });
+
   test("years of mail do not overflow", () => {
     const lots = thread(200_000, 0.01);
     expect(() => scoreRelationship(lots, NOW)).not.toThrow();
@@ -98,7 +126,7 @@ describe("scoreRelationship", () => {
 
 describe("coolingOff", () => {
   test("weekly contact that stopped two months ago is going cold, and says why", () => {
-    const cooling = coolingOff(thread(10, 7, 60), NOW);
+    const cooling = coolingOff(thread(16, 7, 60), NOW);
     expect(cooling).toEqual({
       usualGapDays: 7,
       quietDays: 60,
@@ -115,6 +143,12 @@ describe("coolingOff", () => {
 
   test("a quarterly catch-up that missed two quarters is", () => {
     expect(coolingOff(thread(6, 90, 280), NOW)?.usualGapDays).toBe(90);
+  });
+
+  // Found on a real mailbox: a vendor's six busy weeks of contract mail kept coming back as someone
+  // to get back in touch with.
+  test("a burst of mail that ended is a finished project, not a relationship gone quiet", () => {
+    expect(coolingOff(thread(40, 1, 90), NOW)).toBeNull();
   });
 
   test("too little history says nothing", () => {
