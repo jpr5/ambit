@@ -299,6 +299,12 @@ export type MeetingRules = { maxAttendees: number };
 
 export const DEFAULT_MEETING_RULES: MeetingRules = { maxAttendees: 15 };
 
+/** An attendee's name, or null when there is none or the calendar only repeats their address. */
+function attendeeName(name: string | null | undefined): string | null {
+  const text = name?.trim();
+  return text && normalizeEmail(text) === null ? text : null;
+}
+
 /** What one calendar event says about who you met, or why it does not count. */
 export function interactionFromEvent(
   event: CalendarEvent,
@@ -322,7 +328,7 @@ export function interactionFromEvent(
     return email &&
       isPersonAddress(email) &&
       !NUMBERED_ROOM.test(email.slice(0, email.indexOf("@")))
-      ? [{ email, name: a.name?.trim() || null }]
+      ? [{ email, name: attendeeName(a.name) }]
       : [];
   });
   if (counterparts.length === 0) return { skipped: "nobody else" };

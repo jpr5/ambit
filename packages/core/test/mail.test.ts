@@ -296,6 +296,21 @@ describe("interactionFromEvent", () => {
 
   // Found on a real calendar: a room invited as an ordinary account came out the strongest
   // relationship, with the everyone list and a note-taking bot close behind.
+  test("an address a calendar gives as the name is not a name", () => {
+    const found = interactionFromEvent(
+      event({
+        attendees: [
+          { email: "me@example.com", self: true, response: "accepted" },
+          { email: "sam@example.org", name: "Sam@Example.org" },
+        ],
+      }),
+      ME,
+    );
+    expect(found).toMatchObject({
+      counterparts: [{ email: "sam@example.org", name: null }],
+    });
+  });
+
   test("a numbered room, an everyone list and a note-taking bot are not people", () => {
     const found = interactionFromEvent(
       event({
