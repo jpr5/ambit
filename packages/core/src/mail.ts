@@ -121,7 +121,7 @@ export function isAutomatedAddress(email: string): boolean {
  * privacy@ or sent to a vendor's support@ is not a relationship with someone.
  */
 const SHARED =
-  /^(info|contact|contactus|hello|hi|team|office|admin|administrator|support|supportmail|help|helpdesk|service|customerservice|customer-service|care|sales|marketing|billing|accounting|accounts|finance|invoices?|payments|ops|operations|devops|engops|it|security|privacy|legal|compliance|abuse|hostmaster|webmaster|noc|dmarc|hr|people|careers|jobs|recruiting|talent|press|media|pr|partners|partnerships|feedback|enquiries|inquiries|events|community|all|all-?hands|everyone|everybody|staff|notetaker|note-taker)([+].*)?$/;
+  /^(info|contact|contactus|hello|hi|team|office|admin|administrator|support|supportmail|help|helpdesk|service|customerservice|customer-service|care|sales|marketing|billing|accounting|accounts|finance|invoices?|payments|ops|operations|devops|engops|it|security|privacy|legal|compliance|abuse|hostmaster|webmaster|noc|dmarc|hr|people|careers|jobs|recruiting|talent|press|media|pr|partners|partnerships|feedback|enquiries|inquiries|events|community|all|all-?hands|everyone|everybody|staff|notetaker|note-taker|billdept|(?:[a-z]+-)?docket(?:ing)?)([+].*)?$/;
 
 /** Note-taking bots that join meetings under a person's name. */
 const MEETING_BOTS = new Set(["fred@fireflies.ai"]);

@@ -94,6 +94,8 @@ test("shared and role mailboxes are told from people", () => {
     "everyone@example.org",
     "notetaker@example.net",
     "fred@fireflies.ai",
+    "pt-docketing@example.com",
+    "billdept@example.org",
   ]) {
     expect(isSharedMailbox(email)).toBe(true);
   }
