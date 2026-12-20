@@ -496,7 +496,9 @@ function reasonText(reason: Merge["reason"]): string {
     case "linkedin":
       return `same LinkedIn profile (${reason.value})`;
     case "name_and_company":
-      return `same name at the same company (${reason.company})`;
+      return reason.fromAddress
+        ? `the name ${reason.fromAddress} spells, at the same company (${reason.company})`
+        : `same name at the same company (${reason.company})`;
     case "name_and_phone":
       return `same name and phone (${reason.phone})`;
     default:

@@ -65,7 +65,13 @@ export type Merge = {
   id: string;
   kept: { id: string; name: string | null };
   merged: string | null;
-  reason: { by: string; value?: string; company?: string; phone?: string };
+  reason: {
+    by: string;
+    value?: string;
+    company?: string;
+    fromAddress?: string;
+    phone?: string;
+  };
   createdAt: number;
 };
 

@@ -37,6 +37,7 @@ import {
   domainFitsCompany,
   type NamedPerson,
   type RecordKeys,
+  namesToMatch,
 } from "@ambit/core";
 import { type ContactFileFormat, importContactFile } from "@ambit/importers";
 import type { SqlDriver } from "./driver";
@@ -429,20 +430,31 @@ export class AmbitStore {
     const s = [scope.tenantId, scope.ownerId];
     return this.db.transaction(async (tx) => {
       let merged = 0;
-      const people = await tx.all<{ id: string; name_key: string }>(
-        "SELECT id, name_key FROM people WHERE tenant_id = ? AND owner_id = ? AND merged_into IS NULL AND name_key IS NOT NULL ORDER BY created_at, id",
+      const people = await tx.all<{
+        id: string;
+        name_key: string | null;
+        created_at: number;
+      }>(
+        "SELECT id, name_key, created_at FROM people WHERE tenant_id = ? AND owner_id = ? AND merged_into IS NULL ORDER BY created_at, id",
         s,
+      );
+      const createdAt = new Map(
+        people.map((p) => [p.id, Number(p.created_at)]),
       );
       const index = this.index(scope, tx);
       const gone = new Set<string>();
       for (const person of people) {
         if (gone.has(person.id)) continue;
         const self = await this.namedPerson(tx, scope, person.id);
+        const emails = await tx.all<{ value: string }>(
+          "SELECT value FROM identifiers WHERE person_id = ? AND kind = 'email' AND tenant_id = ? AND owner_id = ? ORDER BY value",
+          [person.id, ...s],
+        );
         const keys: RecordKeys = {
           nameKey: person.name_key,
-          identifiers: self.domains.map((d) => ({
+          identifiers: emails.map((e) => ({
             kind: "email" as const,
-            value: `someone@${d}`,
+            value: e.value,
           })),
           companyKeys: [
             ...self.companies,
@@ -452,10 +464,19 @@ export class AmbitStore {
             }),
           ],
         };
-        const others = (await index.withName(person.name_key)).filter(
-          (p) => p.id !== person.id && !gone.has(p.id),
-        );
-        const fits = atSameCompany(person.name_key, keys, others);
+        const fits = new Map<string, MatchReason>();
+        for (const { name, fromAddress } of namesToMatch(keys)) {
+          const others = (await index.withName(name)).filter(
+            (p) => p.id !== person.id && !gone.has(p.id),
+          );
+          for (const [id, reason] of atSameCompany(
+            name,
+            keys,
+            others,
+            fromAddress,
+          ))
+            if (!fits.has(id)) fits.set(id, reason);
+        }
         const [only] = fits;
         if (!only || fits.size !== 1) continue;
         const [split] = await tx.all(
@@ -464,9 +485,13 @@ export class AmbitStore {
           [...s, person.id, only[0], only[0], person.id],
         );
         if (split) continue;
-        // The person this pass started from is the older one: keep them.
-        await this.mergeInto(tx, scope, person.id, only[0], only[1]);
-        gone.add(only[0]);
+        // Keep the older entry, which holds the full name when the other was found by its address.
+        const [keep, absorb] =
+          (createdAt.get(only[0]) ?? 0) < Number(person.created_at)
+            ? [only[0], person.id]
+            : [person.id, only[0]];
+        await this.mergeInto(tx, scope, keep, absorb, only[1]);
+        gone.add(absorb);
         merged++;
       }
       return { merged };

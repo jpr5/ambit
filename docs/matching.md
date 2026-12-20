@@ -23,7 +23,8 @@ Strongest first. The first rule that decides, wins.
    together (`acmerobotics.com` is Acme Robotics). A domain also fits a company it shares a long
    prefix with (`flyfish.vc` and Flyfish Partners), or that starts with the initials of a name of two
    words or more, as law firms' domains often do. That looser fit only ever counts beside the same
-   full name. Personal mail providers such as Gmail never do.
+   full name. A record with no name, or a first name alone ("Dana"), is also tried under the full
+   name its address spells (`dana.reed@` is Dana Reed), when that name starts with the first name. Personal mail providers such as Gmail never do.
 4. **The same name and the same phone number is the same person**, when exactly one fits.
 5. **Otherwise, a new person.** When two or more known people fit rule 3 or 4 equally, Ambit makes a
    new person rather than guess, and names the lookalikes so you can merge by hand.

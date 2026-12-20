@@ -192,6 +192,37 @@ describe.each(drivers)("on $name", (driver) => {
     await store.close();
   });
 
+  test("a first name alone is matched by the full name its address spells, at a firm that fits", async () => {
+    const { store, scope } = await freshStore(driver);
+    await store.importFile(scope, {
+      label: "connections.vcf",
+      text: "BEGIN:VCARD\nVERSION:3.0\nFN:Dana Reed\nORG:Example Xavier LLP\nEND:VCARD\n",
+    });
+    const mail = await store.connect(scope, "google", "me@example.com");
+    const sent = (id: string, email: string, name: string | null) => ({
+      externalId: id,
+      kind: "email" as const,
+      direction: "sent" as const,
+      at: Date.UTC(2026, 11, 1),
+      subject: id,
+      counterparts: [{ email, name }],
+      mayCreatePeople: true,
+    });
+    await store.recordInteractions(scope, mail.sourceId, [
+      sent("m1", "dana.reed@exlaw.example", "Dana"),
+      sent("m2", "lee.moss@exlaw.example", null),
+    ]);
+    const dana = await store.searchPeople(scope, "dana");
+    expect(dana.map((p) => p.name)).toEqual(["Dana Reed"]);
+    // An address that spells a name at a domain that does not fit stays apart.
+    await store.recordInteractions(scope, mail.sourceId, [
+      sent("m3", "dana.reed@other.example", null),
+    ]);
+    expect(await store.searchPeople(scope, "dana.reed@other")).toHaveLength(1);
+    expect(await store.searchPeople(scope, "Dana Reed")).toHaveLength(1);
+    await store.close();
+  });
+
   test("matching again joins people an older version left apart, and never undoes a split", async () => {
     const db = await driver.open();
     const store = await AmbitStore.open(db, { now: steppingClock() });

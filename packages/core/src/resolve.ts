@@ -15,6 +15,7 @@
  * 4. Otherwise, a new person. Two or more people fitting rule 2 or 3 also makes a new person, and the
  *    plan names them, so a person can merge by hand.
  */
+import { guessNameFromAddress } from "./mail";
 import type { ContactRecord, Identifier, StrongIdentifierKind } from "./model";
 import {
   companyKey,
@@ -54,7 +55,13 @@ export type NamedPerson = {
 export type MatchReason =
   | { by: "email"; value: string }
   | { by: "linkedin"; value: string }
-  | { by: "name_and_company"; name: string; company: string }
+  | {
+      by: "name_and_company";
+      name: string;
+      company: string;
+      /** When the name was read from this address, for a record with a first name or no name. */
+      fromAddress?: string;
+    }
   | { by: "name_and_phone"; name: string; phone: string };
 
 /** A record's keys, normalised once. */
@@ -196,12 +203,23 @@ export async function planImport(
     };
   }
 
-  if (keys.nameKey !== null) {
-    // Rule 2: same name at the same company.
-    const atCompany = await sameNameAtCompany(index, keys.nameKey, keys);
-    const fit = decide(atCompany, keys);
-    if (fit) return fit;
+  // Rule 2: same name at the same company. A record with no name, or a first name alone, is also
+  // tried under the full name its address spells (dana.reed@ is Dana Reed).
+  const atCompany = new Map<string, MatchReason>();
+  for (const { name, fromAddress } of namesToMatch(keys)) {
+    const found = atSameCompany(
+      name,
+      keys,
+      await index.withName(name),
+      fromAddress,
+    );
+    for (const [id, reason] of found)
+      if (!atCompany.has(id)) atCompany.set(id, reason);
+  }
+  const fit = decide(atCompany, keys);
+  if (fit) return fit;
 
+  if (keys.nameKey !== null) {
     // Rule 3: same name and the same phone number.
     const withPhone = new Map<string, MatchReason>();
     for (const id of keys.identifiers) {
@@ -240,14 +258,42 @@ export function atSameCompany(
   name: string,
   keys: RecordKeys,
   candidates: readonly NamedPerson[],
+  fromAddress?: string,
 ): Map<string, MatchReason> {
   const people = new Map<string, MatchReason>();
   for (const person of candidates) {
     const company = sharedCompany(keys, person);
     if (company !== null)
-      people.set(person.id, { by: "name_and_company", name, company });
+      people.set(person.id, {
+        by: "name_and_company",
+        name,
+        company,
+        ...(fromAddress ? { fromAddress } : {}),
+      });
   }
   return people;
+}
+
+/**
+ * The names a record is matched under: its own, and, when it has none or only a first name, the full
+ * name one of its addresses spells, as long as that name starts with the first name it has.
+ */
+export function namesToMatch(
+  keys: RecordKeys,
+): { name: string; fromAddress?: string }[] {
+  const names: { name: string; fromAddress?: string }[] =
+    keys.nameKey === null ? [] : [{ name: keys.nameKey }];
+  const firstOnly = keys.nameKey !== null && !keys.nameKey.includes(" ");
+  if (keys.nameKey !== null && !firstOnly) return names;
+  for (const id of keys.identifiers) {
+    if (id.kind !== "email") continue;
+    const guess = guessNameFromAddress(id.value);
+    const key = guess ? nameKey(guess) : "";
+    if (key === "" || names.some((n) => n.name === key)) continue;
+    if (keys.nameKey !== null && key.split(" ")[0] !== keys.nameKey) continue;
+    names.push({ name: key, fromAddress: id.value });
+  }
+  return names;
 }
 
 /**
