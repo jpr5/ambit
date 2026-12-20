@@ -46,6 +46,14 @@ The plan carries the reason for every match and merge. The store, which is being
 it with each merge, and each identifier, role and fact remembers the person it was first recorded
 for, so a split puts everything back where it came from.
 
+## Entries that may be one person
+
+Some pairs look alike but have nothing that ties them: the same name with no company in common, a
+middle initial (Jackson Palmer and Jackson W Palmer), or a nickname (Joe and Joseph Hale). Ambit
+never merges these. A person's page and a meeting brief say "possibly the same person as", and
+`ambit duplicates` lists every pair, those at the same company first. Merge a pair with `ambit
+merge`, or say they are two people with `ambit not-same`, and they are not suggested again.
+
 ## Matching again
 
 `ambit rematch` applies today's rules to people already in the database, for a network imported by

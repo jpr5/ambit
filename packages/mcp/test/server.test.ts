@@ -74,6 +74,7 @@ describe("the tools", () => {
       "network_summary",
       "strongest_relationships",
       "reconnect_suggestions",
+      "possible_duplicates",
       "people_tagged",
       "facts_to_review",
       "upcoming_meetings",

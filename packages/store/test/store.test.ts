@@ -223,6 +223,39 @@ describe.each(drivers)("on $name", (driver) => {
     await store.close();
   });
 
+  test("a nickname at the same company is suggested, never merged, and can be marked as two people", async () => {
+    const { store, scope } = await freshStore(driver);
+    await store.importFile(scope, {
+      label: "connections.vcf",
+      text: "BEGIN:VCARD\nVERSION:3.0\nFN:Joseph Hale\nORG:Cloudco\nTITLE:Account Executive\nEND:VCARD\n",
+    });
+    await store.importFile(scope, {
+      label: "mail.vcf",
+      text: "BEGIN:VCARD\nVERSION:3.0\nFN:Joe Hale\nEMAIL:joe@cloudco.example\nEND:VCARD\n",
+    });
+    const [joe] = await store.searchPeople(scope, "joe hale");
+    const page = await store.getPerson(scope, joe?.id ?? "");
+    expect(page?.possiblySame).toEqual([
+      {
+        person: expect.objectContaining({ name: "Joseph Hale" }),
+        why: "Joe and Joseph are the same first name, both at cloudco",
+      },
+    ]);
+    const pairs = await store.possibleDuplicates(scope);
+    expect(pairs).toHaveLength(1);
+    await store.markNotSame(
+      scope,
+      joe?.id ?? "",
+      page?.possiblySame[0]?.person.id ?? "",
+    );
+    expect(await store.possibleDuplicates(scope)).toEqual([]);
+    expect((await store.getPerson(scope, joe?.id ?? ""))?.possiblySame).toEqual(
+      [],
+    );
+    expect(await store.searchPeople(scope, "hale")).toHaveLength(2);
+    await store.close();
+  });
+
   test("matching again joins people an older version left apart, and never undoes a split", async () => {
     const db = await driver.open();
     const store = await AmbitStore.open(db, { now: steppingClock() });

@@ -38,6 +38,7 @@ import {
   type NamedPerson,
   type RecordKeys,
   namesToMatch,
+  nameLikeness,
 } from "@ambit/core";
 import { type ContactFileFormat, importContactFile } from "@ambit/importers";
 import type { SqlDriver } from "./driver";
@@ -88,6 +89,8 @@ export type PersonView = {
     createdAt: number;
   }[];
   tags: string[];
+  /** Other entries that may be the same person, with why. A suggestion: nothing is merged. */
+  possiblySame: { person: PersonSummary; why: string }[];
   relationship: Relationship;
   createdAt: number;
   updatedAt: number;
@@ -495,6 +498,174 @@ export class AmbitStore {
         merged++;
       }
       return { merged };
+    });
+  }
+
+  /** A person's keys as the matching rules read them: name, addresses, companies and domains. */
+  private async keysOf(
+    tx: SqlDriver,
+    scope: Scope,
+    id: string,
+    nameKey: string | null,
+  ): Promise<RecordKeys> {
+    const self = await this.namedPerson(tx, scope, id);
+    const emails = await tx.all<{ value: string }>(
+      "SELECT value FROM identifiers WHERE person_id = ? AND kind = 'email' AND tenant_id = ? AND owner_id = ? ORDER BY value",
+      [id, scope.tenantId, scope.ownerId],
+    );
+    return {
+      nameKey,
+      identifiers: emails.map((e) => ({
+        kind: "email" as const,
+        value: e.value,
+      })),
+      companyKeys: [
+        ...self.companies,
+        ...self.domains.flatMap((d) => {
+          const key = domainCompanyKey(d);
+          return key ? [key] : [];
+        }),
+      ],
+    };
+  }
+
+  /** Whether the user split these two apart, or said they are two people. */
+  private async keptApart(
+    tx: SqlDriver,
+    scope: Scope,
+    a: string,
+    b: string,
+  ): Promise<boolean> {
+    const s = [scope.tenantId, scope.ownerId];
+    const rows = await tx.all(
+      `SELECT id FROM merges WHERE tenant_id = ? AND owner_id = ? AND split_at IS NOT NULL
+         AND ((kept_person_id = ? AND merged_person_id = ?) OR (kept_person_id = ? AND merged_person_id = ?))
+       UNION ALL
+       SELECT id FROM not_same WHERE tenant_id = ? AND owner_id = ?
+         AND ((person_a = ? AND person_b = ?) OR (person_a = ? AND person_b = ?))`,
+      [...s, a, b, b, a, ...s, a, b, b, a],
+    );
+    return rows.length > 0;
+  }
+
+  /** Why two people may be one, or null: their names first, then any company they share. */
+  private async likeness(
+    tx: SqlDriver,
+    scope: Scope,
+    a: { id: string; name_key: string },
+    b: { id: string; name_key: string },
+  ): Promise<string | null> {
+    const names = nameLikeness(a.name_key, b.name_key);
+    if (names === null || (await this.keptApart(tx, scope, a.id, b.id)))
+      return null;
+    const shared = atSameCompany(
+      a.name_key,
+      await this.keysOf(tx, scope, a.id, a.name_key),
+      [await this.namedPerson(tx, scope, b.id)],
+    );
+    const tie = [...shared.values()][0];
+    return tie?.by === "name_and_company"
+      ? `${names}, both at ${tie.company}`
+      : names;
+  }
+
+  /** Other entries that may be this person, for their page. */
+  private async possiblySame(
+    scope: Scope,
+    id: string,
+  ): Promise<{ person: PersonSummary; why: string }[]> {
+    const s = [scope.tenantId, scope.ownerId];
+    const [self] = await this.db.all<{ id: string; name_key: string | null }>(
+      "SELECT id, name_key FROM people WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+      [id, ...s],
+    );
+    const last = self?.name_key?.split(" ").at(-1);
+    if (!self?.name_key || !last || !self.name_key.includes(" ")) return [];
+    const others = await this.db.all<{ id: string; name_key: string }>(
+      `SELECT id, name_key FROM people WHERE tenant_id = ? AND owner_id = ? AND merged_into IS NULL
+         AND id <> ? AND name_key LIKE ? ESCAPE '\\' ORDER BY created_at, id`,
+      [...s, id, `% ${last.replace(/[\\%_]/g, (c) => `\\${c}`)}`],
+    );
+    const found: { id: string; why: string }[] = [];
+    for (const other of others) {
+      const why = await this.likeness(
+        this.db,
+        scope,
+        { id, name_key: self.name_key },
+        other,
+      );
+      if (why) found.push({ id: other.id, why });
+    }
+    const people = await this.summaries(
+      scope,
+      found.map((f) => f.id),
+    );
+    return found.flatMap((f) => {
+      const person = people.find((p) => p.id === f.id);
+      return person ? [{ person, why: f.why }] : [];
+    });
+  }
+
+  /**
+   * Pairs of entries that may be one person, those that share a company first. A suggestion only:
+   * merge a pair with {@link merge}, or say they are two people with {@link markNotSame}.
+   */
+  async possibleDuplicates(
+    scope: Scope,
+    limit = 100,
+  ): Promise<{ a: PersonSummary; b: PersonSummary; why: string }[]> {
+    const people = await this.db.all<{ id: string; name_key: string }>(
+      "SELECT id, name_key FROM people WHERE tenant_id = ? AND owner_id = ? AND merged_into IS NULL AND name_key LIKE '% %' ORDER BY created_at, id",
+      [scope.tenantId, scope.ownerId],
+    );
+    const byLast = new Map<string, typeof people>();
+    for (const p of people) {
+      const last = p.name_key.split(" ").at(-1) ?? "";
+      byLast.set(last, [...(byLast.get(last) ?? []), p]);
+    }
+    const pairs: { a: string; b: string; why: string }[] = [];
+    for (const group of byLast.values())
+      for (let i = 0; i < group.length; i++)
+        for (let j = i + 1; j < group.length; j++) {
+          const [a, b] = [group[i], group[j]];
+          if (!a || !b) continue;
+          const why = await this.likeness(this.db, scope, a, b);
+          if (why) pairs.push({ a: a.id, b: b.id, why });
+        }
+    pairs.sort(
+      (x, y) =>
+        Number(y.why.includes(", both at ")) -
+          Number(x.why.includes(", both at ")) || x.a.localeCompare(y.a),
+    );
+    const chosen = pairs.slice(0, limit);
+    const people2 = await this.summaries(
+      scope,
+      chosen.flatMap((p) => [p.a, p.b]),
+    );
+    return chosen.flatMap((p) => {
+      const a = people2.find((x) => x.id === p.a);
+      const b = people2.find((x) => x.id === p.b);
+      return a && b ? [{ a, b, why: p.why }] : [];
+    });
+  }
+
+  /** Record that two entries are two people: they are never suggested as one again. */
+  async markNotSame(scope: Scope, a: string, b: string): Promise<void> {
+    if (a === b) throw new Error("Give two different people");
+    await this.db.transaction(async (tx) => {
+      for (const id of [a, b]) {
+        const [row] = await tx.all(
+          "SELECT id FROM people WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+          [id, scope.tenantId, scope.ownerId],
+        );
+        if (!row) throw new Error(`No person ${id}`);
+      }
+      await tx.run(
+        `INSERT INTO not_same (id, tenant_id, owner_id, person_a, person_b, created_at)
+         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, owner_id, person_a, person_b) DO NOTHING`,
+        [this.id(), scope.tenantId, scope.ownerId, a, b, this.now()],
+      );
+      await this.event(tx, scope, "not_same", a, { other: b });
     });
   }
 
@@ -1316,6 +1487,7 @@ export class AmbitStore {
         createdAt: Number(m.created_at),
       })),
       tags: tags.map((t) => t.name),
+      possiblySame: await this.possiblySame(scope, id),
       relationship: relationship ?? emptyRelationship(),
       createdAt: person.created_at,
       updatedAt: person.updated_at,

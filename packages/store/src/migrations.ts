@@ -222,4 +222,19 @@ ALTER TABLE people ADD COLUMN pinned_score BIGINT;
 ALTER TABLE facts ADD COLUMN status_before_removal TEXT;
 `,
   },
+  {
+    version: 4,
+    name: "people the user said are two people",
+    sql: `
+CREATE TABLE not_same (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  person_a TEXT NOT NULL REFERENCES people (id),
+  person_b TEXT NOT NULL REFERENCES people (id),
+  created_at BIGINT NOT NULL,
+  UNIQUE (tenant_id, owner_id, person_a, person_b)
+);
+`,
+  },
 ];

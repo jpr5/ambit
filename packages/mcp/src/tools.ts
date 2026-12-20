@@ -223,6 +223,10 @@ export function personText(p: PersonView): string {
   }
   if (p.tags.length > 0) lines.push(`Tags: ${p.tags.join(", ")}`);
   lines.push(...relationshipLines(p.relationship));
+  for (const same of p.possiblySame)
+    lines.push(
+      `Possibly the same person as: ${summaryLine(same.person)} (${same.why}). If so, merge them in Ambit: ambit merge ${p.id} ${same.person.id}; if not: ambit not-same ${p.id} ${same.person.id}`,
+    );
   for (const merge of p.merges)
     lines.push(
       `Merged another record into this one: ${describeReason(merge.reason)}`,
@@ -282,6 +286,10 @@ function attendeeText(a: BriefAttendee): string {
     );
   }
   if (p.tags.length > 0) lines.push(`  Tags: ${p.tags.join(", ")}`);
+  for (const same of p.possiblySame)
+    lines.push(
+      `  Possibly the same person as: ${summaryLine(same.person)} (${same.why})`,
+    );
   return lines.join("\n");
 }
 
@@ -628,6 +636,39 @@ export const TOOLS: Tool[] = [
       return plain(
         people.map((p) => `${summaryLine(p)}\n  ${p.why}`).join("\n"),
         { people },
+      );
+    },
+  },
+  {
+    name: "possible_duplicates",
+    title: "Entries that may be one person",
+    description:
+      "Pairs of entries in the user's network that may be the same person: the same name, a middle initial, or a nickname (Joe and Joseph), those at the same company first. Nothing is merged: the user merges a pair with `ambit merge`, or marks it as two people with `ambit not-same`.",
+    inputSchema: z.strictObject({
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("At most this many pairs. Default 25."),
+    }),
+    annotations: { title: "Entries that may be one person", ...READ_ONLY },
+    async call(args, { store, scope }) {
+      const pairs = await store.possibleDuplicates(
+        scope,
+        limit(args.limit, 25),
+      );
+      if (pairs.length === 0)
+        return plain("No entries look like the same person.", { pairs });
+      return plain(
+        pairs
+          .map(
+            (p) =>
+              `${summaryLine(p.a)}\n${summaryLine(p.b)}\n  ${p.why}. Merge: ambit merge ${p.a.id} ${p.b.id}`,
+          )
+          .join("\n\n"),
+        { pairs },
       );
     },
   },

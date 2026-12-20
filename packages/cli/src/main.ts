@@ -59,6 +59,8 @@ Commands:
   at <company>                 People who work or worked at a company.
   merges                       Merges in place, newest first, with why each happened.
   rematch                      Match people again with today's rules, after upgrading Ambit.
+  duplicates                   Entries that may be one person (a nickname, a middle initial).
+  not-same <id> <id>           Two entries are two people: stop suggesting them as one.
   merge <keep-id> <other-id>   Merge two people by hand.
   split <merge-id>             Undo a merge.
   export [--format F] [--out FILE]
@@ -712,6 +714,26 @@ export async function run(
           }
           print("Undo one with: ambit split <merge-id>");
         }
+        return 0;
+      }
+      case "duplicates": {
+        const pairs = await store.possibleDuplicates(scope);
+        if (values.json) print(JSON.stringify(pairs, null, 2));
+        else if (pairs.length === 0)
+          print("No entries look like the same person.");
+        else {
+          for (const p of pairs)
+            print(
+              `${p.a.name} (${p.a.headline ?? p.a.email ?? "no details"})  and  ${p.b.name} (${p.b.headline ?? p.b.email ?? "no details"})\n  ${p.why}. Merge: ambit merge ${p.a.id} ${p.b.id}   Two people: ambit not-same ${p.a.id} ${p.b.id}`,
+            );
+        }
+        return 0;
+      }
+      case "not-same": {
+        const [a, b] = args;
+        if (!a || !b) throw new UsageError("Give the ids of the two people.");
+        await store.markNotSame(scope, a, b);
+        print("Noted: they will not be suggested as one person again.");
         return 0;
       }
       case "rematch": {
