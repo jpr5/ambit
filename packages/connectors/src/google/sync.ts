@@ -371,5 +371,6 @@ export async function syncGoogle(
     lastError: null,
     status: "connected",
   });
+  if (report.complete) await store.retireCopies(scope, connection);
   return report;
 }

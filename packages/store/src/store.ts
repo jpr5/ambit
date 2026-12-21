@@ -206,6 +206,9 @@ export type AddFactResult =
 type Row = Record<string, unknown>;
 
 /** Tables whose rows belong to a person and carry origin_person_id: merges move them, splits move them back. */
+/** Sources that are a copy of a mailbox, not its own sync: a Takeout export, the AI client. */
+const MAILBOX_COPIES: ReadonlySet<string> = new Set(["takeout", "claude"]);
+
 const PERSON_TABLES = [
   "identifiers",
   "roles",
@@ -1590,6 +1593,43 @@ export class AmbitStore {
       [scope.tenantId, scope.ownerId],
     );
     return rows.map((row) => this.toConnection(row));
+  }
+
+  /** The account's own sync, once it has run, or null when only copies of the mailbox were read. */
+  async liveConnection(
+    scope: Scope,
+    account: string,
+  ): Promise<Connection | null> {
+    const key = account.trim().toLowerCase();
+    return (
+      (await this.connections(scope)).find(
+        (c) =>
+          c.account === key &&
+          c.status === "connected" &&
+          c.lastSyncedAt !== null &&
+          !MAILBOX_COPIES.has(c.provider),
+      ) ?? null
+    );
+  }
+
+  /**
+   * An account's own sync has read everything: drop what earlier copies of the same mailbox (an
+   * export, or headers read through the AI client) recorded, so no message or meeting counts twice.
+   * The people they added stay.
+   */
+  async retireCopies(scope: Scope, connection: Connection): Promise<number> {
+    let dropped = 0;
+    for (const copy of await this.connections(scope)) {
+      if (
+        copy.account !== connection.account ||
+        copy.status === "disconnected" ||
+        !MAILBOX_COPIES.has(copy.provider)
+      )
+        continue;
+      dropped += (await this.disconnect(scope, copy.id, { forget: true }))
+        .forgotten;
+    }
+    return dropped;
   }
 
   /** Save where a sync got to, and how it went. */

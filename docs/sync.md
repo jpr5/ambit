@@ -119,6 +119,13 @@ Ambit reads the year again, and nothing is counted twice.
 back its own access, so to take it back as well, remove the app at
 [myaccount.microsoft.com](https://myaccount.microsoft.com) (Apps and services).
 
+### One mailbox, counted once
+
+Ambit's own sync takes over from anything read earlier for the same account. When its first full sync
+finishes, what a Takeout export or Claude's connectors recorded for that account is dropped, so no
+message counts twice; the people they added stay. After that, an export or a catch-up through Claude
+for the account is refused.
+
 ## What counts (both ways)
 
 The rules live in `packages/core/src/mail.ts` and are the same everywhere Ambit runs.

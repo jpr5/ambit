@@ -364,6 +364,55 @@ describe("syncing", () => {
     });
   });
 
+  test("a finished sync takes over from an export of the same account, so nothing counts twice", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    mailbox();
+    const takeout = await store.connect(scope, "takeout", "me@example.com");
+    const other = await store.connect(scope, "takeout", "else@example.org");
+    const mail = (id: string) => ({
+      externalId: id,
+      kind: "email" as const,
+      direction: "sent" as const,
+      at: ago(3),
+      subject: "Intro",
+      counterparts: [{ email: "robin@example.net", name: "Robin Hale" }],
+      mayCreatePeople: true,
+    });
+    await store.recordInteractions(scope, takeout.sourceId, [mail("sent-1")]);
+    await store.recordInteractions(scope, other.sourceId, [mail("other-1")]);
+
+    // A sync that stopped part way leaves the export in place: it still holds what is not read yet.
+    await syncConnection(store, scope, secrets, connection, {
+      endpoints: google.endpoints,
+      now: () => NOW,
+      maxMessages: 1,
+    });
+    expect(
+      (await store.interactionCoverage(scope, takeout.sourceId)).email.count,
+    ).toBe(1);
+
+    const [again] = (await store.connections(scope)).filter(
+      (c) => c.id === connection.id,
+    );
+    await syncConnection(store, scope, secrets, again ?? connection, {
+      endpoints: google.endpoints,
+      now: () => NOW,
+    });
+    expect(
+      (await store.interactionCoverage(scope, takeout.sourceId)).email.count,
+    ).toBe(0);
+    // Another account's export is not touched.
+    expect(
+      (await store.interactionCoverage(scope, other.sourceId)).email.count,
+    ).toBe(1);
+    const [robin] = await store.searchPeople(scope, "Robin");
+    expect(
+      (await store.relationship(scope, robin?.id ?? "", NOW))?.explanation,
+    ).toContain("you wrote 2,");
+    expect(await store.liveConnection(scope, "me@example.com")).not.toBeNull();
+    expect(await store.liveConnection(scope, "else@example.org")).toBeNull();
+  });
+
   test("disconnecting revokes the sign-in, removes it from the keychain, and can forget the mail", async () => {
     const { store, scope, secrets, connection } = await connected();
     mailbox();

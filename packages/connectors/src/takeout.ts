@@ -355,6 +355,10 @@ export async function importTakeout(
     }
   }
 
+  if (await store.liveConnection(scope, account))
+    throw new Error(
+      `Ambit already syncs ${account} itself, so this export would count its mail twice. Nothing was imported.`,
+    );
   const connection = await store.connect(scope, TAKEOUT, account, {
     from: "a Google Takeout export",
   });

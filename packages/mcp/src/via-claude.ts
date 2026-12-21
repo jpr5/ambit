@@ -175,6 +175,10 @@ async function connectionFor(
   account: string,
 ): Promise<Connection> {
   const key = account.trim().toLowerCase();
+  if (await ctx.store.liveConnection(ctx.scope, key))
+    throw new Error(
+      `Ambit already syncs ${key} itself: there is nothing to record for it.`,
+    );
   const existing = (await ctx.store.connections(ctx.scope)).find(
     (c) => c.provider === VIA_CLAUDE && c.account === key,
   );
