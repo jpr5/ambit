@@ -13,7 +13,7 @@ own words; the tool it uses is named here, with the command that does the same.
 | Look up everyone I met in the last 3 months | `people_to_look_up`, `read_page`, `save_research` | `ambit lookups --met 3` |
 | What's new with Maya? | `check_pages` | |
 | Maya and Dev worked together | `link_people` | `ambit link <id> <id> worked together` |
-| Show me what's waiting for review | `review_findings` (in the chat), `open_in_browser` | `ambit open` |
+| Show me what's waiting for review | `review_findings` or `review_to_draw` (in the chat), `open_in_browser` | `ambit open` |
 | Import this contacts file | `import_contacts` | `ambit import <file>` |
 
 Four prompts put them together: **Look up the people in my network**, **Prepare me for my next meeting**, **Who should I see on my trip?**
@@ -35,6 +35,17 @@ a change of role.
 
 The same goes for distances, places to meet, and drafting or sending a note: those are your client's
 own tools.
+
+## Reviewing in the chat
+
+`review_findings` shows Ambit's own view in the chat, in clients that support MCP Apps: each click is
+saved at once. Claude does not show a local server's view in chats that run in the cloud. There, and
+in any client that can draw but not show views, `review_to_draw` gives your client the next few people
+to draw itself, and `save_review` saves what you picked. In your browser, `ambit open` always works.
+
+Either way you decide. Ambit's own view holds a ticket your client's model never sees. With a drawn
+review, Ambit relies on your client to pass on only what you chose, and your client can ask you before
+it saves.
 
 ## Together with your mail
 

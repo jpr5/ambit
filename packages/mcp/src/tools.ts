@@ -4,7 +4,7 @@
  *
  * Each returns plain text for the model to read and the same answer as structured content.
  */
-import { SHOW_REVIEW } from "./inline";
+import { DRAWN_REVIEW, SHOW_REVIEW } from "./inline";
 import {
   FACT_KINDS,
   type FactKind,
@@ -860,6 +860,6 @@ export { type Tool, type ToolContext, ToolInputError, type ToolResult };
 // Places, introductions, guest lists, research.
 TOOLS.push(...NETWORK_TOOLS);
 // The review, inside the chat.
-TOOLS.push(SHOW_REVIEW);
+TOOLS.push(SHOW_REVIEW, ...DRAWN_REVIEW);
 // Mail and calendar read through the AI client's own connectors.
 TOOLS.push(...VIA_CLAUDE_TOOLS);

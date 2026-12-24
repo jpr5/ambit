@@ -107,6 +107,7 @@ describe("the tools", () => {
       "people_to_look_up",
       "read_page",
       "review_findings",
+      "review_to_draw",
       "mail_coverage",
     ]);
     expect(
@@ -125,6 +126,7 @@ describe("the tools", () => {
     expect(by((a) => a.destructiveHint === true)).toEqual([
       "forget_fact",
       "remove_person",
+      "save_review",
     ]);
     for (const tool of tools) expect(tool.inputSchema.type).toBe("object");
     const remember = tools.find((t) => t.name === "remember_fact");
@@ -648,6 +650,59 @@ describe("beside the user's mail", () => {
     // Nothing to open, nothing said about it.
     const ada = await env.call("get_person", { name: "Ada Park" });
     expect(ada.content[0]?.text).not.toContain("in the mail");
+  });
+});
+
+describe("a review the client draws", () => {
+  test("hands over people with codes, and saves only what was picked, all or nothing", async () => {
+    const env = await connect(["vcard/apple-3.0.vcf"]);
+    const ids: Record<string, string> = {};
+    for (const [name, value] of [
+      ["Sam Rivera", "Opened a workshop"],
+      ["Sam Rivera", "Moved to Porto"],
+      ["Ada Park", "Won a prize"],
+    ] as const) {
+      const [person] = await env.store.searchPeople(env.scope, name);
+      const added = await env.store.addFact(env.scope, person?.id ?? "", {
+        kind: "news",
+        value,
+        status: "captured",
+        sourceKind: "research",
+        sourceRef: "https://www.example.org/news",
+      });
+      if (added.status === "added") ids[value] = added.factId;
+    }
+    const drawn = (await env.call("review_to_draw")).content[0]?.text ?? "";
+    const code = (value: string) =>
+      drawn.match(new RegExp(`\\[([0-9a-f]+)\\] news: ${value}`))?.[1] ?? "";
+    expect(drawn).toContain("Waiting for review: 3, about 2 people.");
+    expect(drawn).toContain("https://www.example.org/news");
+    expect(ids["Won a prize"]?.replaceAll("-", "")).toEndWith(
+      code("Won a prize"),
+    );
+    expect(
+      (await env.call("review_to_draw", { people: 1, skip: 1 })).content[0]
+        ?.text,
+    ).toContain("Here are 1.");
+
+    const waiting = async () =>
+      (await env.store.factsToReview(env.scope)).map((f) => f.value).sort();
+    for (const wrong of [
+      { confirm: [code("Opened a workshop"), "ffffffffff"] },
+      { confirm: [code("Moved to Porto")], remove: [code("Moved to Porto")] },
+      {},
+    ]) {
+      expect((await env.call("save_review", wrong)).isError).toBe(true);
+      expect(await waiting()).toHaveLength(3);
+    }
+    const saved = await env.call("save_review", {
+      confirm: [code("Opened a workshop")],
+      remove: [code("Moved to Porto")],
+    });
+    expect(saved.content[0]?.text).toBe(
+      "Saved: 1 confirmed, 1 removed. Still waiting: 1, about 1 person.",
+    );
+    expect(await waiting()).toEqual(["Won a prize"]);
   });
 });
 
