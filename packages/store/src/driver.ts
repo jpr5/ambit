@@ -72,6 +72,8 @@ export function openSqlite(path: string): SqlDriver {
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA foreign_keys = ON");
   db.exec("PRAGMA busy_timeout = 5000");
+  // What is deleted is overwritten, not left readable in the file's free space.
+  db.exec("PRAGMA secure_delete = ON");
   return new SqliteDriver(db);
 }
 

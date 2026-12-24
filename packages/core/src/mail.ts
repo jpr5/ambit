@@ -121,7 +121,7 @@ export function isAutomatedAddress(email: string): boolean {
  * privacy@ or sent to a vendor's support@ is not a relationship with someone.
  */
 const SHARED =
-  /^(info|contact|contactus|hello|hi|team|office|admin|administrator|support|supportmail|help|helpdesk|service|customerservice|customer-service|care|sales|marketing|billing|accounting|accounts|finance|invoices?|payments|ops|operations|devops|engops|it|security|privacy|legal|compliance|abuse|hostmaster|webmaster|noc|dmarc|hr|people|careers|jobs|recruiting|talent|press|media|pr|partners|partnerships|feedback|enquiries|inquiries|events|community|all|all-?hands|everyone|everybody|staff|notetaker|note-taker|billdept|(?:[a-z]+-)?docket(?:ing)?)([+].*)?$/;
+  /^(info|contact|contactus|hello|hi|team|office|admin|administrator|support|supportmail|help|helpdesk|service|customerservice|customer-service|care|sales|marketing|billing|accounting|accounts|finance|invoices?|payments|ops|operations|devops|engops|it|security|privacy|legal|compliance|dpo|gdpr|data-?protection|unsubscribe|abuse|hostmaster|webmaster|noc|dmarc|hr|people|careers|jobs|recruiting|talent|press|media|pr|partners|partnerships|feedback|enquiries|inquiries|events|community|all|all-?hands|everyone|everybody|staff|notetaker|note-taker|billdept|(?:[a-z]+-)?docket(?:ing)?)([+].*)?$/;
 
 /** Note-taking bots that join meetings under a person's name. */
 const MEETING_BOTS = new Set(["fred@fireflies.ai"]);
@@ -174,6 +174,41 @@ export function shownName(
   return guess ? { name: guess, guessed: true } : null;
 }
 
+/** Desks that only answer requests about someone's own data. */
+const REQUEST_DESK =
+  /^(privacy|dpo|gdpr|data-?protection|unsubscribe)([+].*)?$/;
+
+const REQUEST_SUBJECTS = [
+  // A request desk's group puts its name in front of the subject: "Re: [privacy] ...".
+  /^(?:(?:re|fwd?|aw|wg)\s*:\s*)*\[(?:privacy|dpo|gdpr|data[- ]?protection|unsubscribe)\]/,
+  /\b(?:gdpr|ccpa|cpra|dsgvo)\b.*\b(?:request|demand|erasure|deletion)\b/,
+  /\bright to (?:erasure|be forgotten)\b|\bdata subject (?:access )?request\b/,
+  /\b(?:delete|erase|close) (?:my|your)\b.{0,40}\b(?:account|data|information)\b/,
+  /^(?:(?:re|fwd?|aw|wg)\s*:\s*)*(?:delete|close) account$/,
+  /\b(?:account|data|information)\b.{0,20}\b(?:deletion|erasure|closure)\b.{0,20}\brequest\b/,
+  /\brequest\b.{0,30}\b(?:account|data|information)\b.{0,20}\b(?:deletion|erasure|closure)\b/,
+  /\bunsubscribed from\b|\bunsubscribe me\b|\bstop marketing (?:e-?mails?|messages)\b/,
+];
+
+/**
+ * Whether mail is the handling of someone's request about their own data: to delete an account, to
+ * erase what a company holds, to stop marketing mail. Read from its subject, and from a privacy desk
+ * among its recipients. Answering one does not make the sender a contact: they asked to be forgotten.
+ */
+export function isRequestMail(
+  subject: string | null,
+  recipients: readonly Address[] = [],
+): boolean {
+  if (
+    recipients.some((r) =>
+      REQUEST_DESK.test(r.email.slice(0, r.email.indexOf("@")).toLowerCase()),
+    )
+  )
+    return true;
+  const text = subject?.trim().toLowerCase();
+  return !!text && REQUEST_SUBJECTS.some((pattern) => pattern.test(text));
+}
+
 export type MailRules = {
   /** More counterparts than this makes it a broadcast, not a conversation. */
   maxRecipients: number;
@@ -202,7 +237,8 @@ export type FoundInteraction = {
   counterparts: Address[];
   /**
    * Whether people not already known may be created from it. Only mail you sent and meetings you
-   * attended do: being emailed by someone does not make them part of your network.
+   * attended do: being emailed by someone does not make them part of your network. Nor does
+   * answering their request to be deleted or unsubscribed: see {@link isRequestMail}.
    */
   mayCreatePeople: boolean;
 };
@@ -264,15 +300,18 @@ export function interactionFromMail(
   if (sentByMe && counterparts.length > rules.maxRecipients) {
     return { skipped: `${counterparts.length} recipients` };
   }
-  const subject = header(message, "Subject");
+  const rawSubject = header(message, "Subject");
+  const subject = rawSubject
+    ? decodeEncodedWords(rawSubject).trim() || null
+    : null;
   return {
     externalId: message.id,
     kind: "email",
     direction: sentByMe ? "sent" : "received",
     at: message.at,
-    subject: subject ? decodeEncodedWords(subject).trim() || null : null,
+    subject,
     counterparts,
-    mayCreatePeople: sentByMe,
+    mayCreatePeople: sentByMe && !isRequestMail(subject, recipients),
   };
 }
 

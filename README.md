@@ -36,6 +36,7 @@ lives in one SQLite file you own.
   each captured fact in one click (with Undo), tag people, and split a wrong merge. The page is
   served on this computer only, behind a one-time link.
 - **Ask** from the command line, or from Claude and other MCP clients.
+- **Remove** a person and everything about them, for good: no later sync or import adds them again.
 - **Export** to JSON, CSV or vCard, everyone or only those you choose, and **back up** daily.
 
 ## Get started

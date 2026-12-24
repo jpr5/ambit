@@ -120,7 +120,10 @@ describe("the tools", () => {
       "import_contacts",
       "record_mail_and_meetings",
     ]);
-    expect(by((a) => a.destructiveHint === true)).toEqual(["forget_fact"]);
+    expect(by((a) => a.destructiveHint === true)).toEqual([
+      "forget_fact",
+      "remove_person",
+    ]);
     for (const tool of tools) expect(tool.inputSchema.type).toBe("object");
     const remember = tools.find((t) => t.name === "remember_fact");
     expect(remember?.inputSchema.required).toEqual(["kind", "value"]);

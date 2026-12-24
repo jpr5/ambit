@@ -7,6 +7,7 @@ import {
   isAutomatedAddress,
   guessNameFromAddress,
   isSharedMailbox,
+  isRequestMail,
   type MailHeaders,
   parseAddressList,
 } from "../src";
@@ -406,4 +407,58 @@ test("a name is guessed only from an address shaped like a person's name", () =>
   ]) {
     expect(guessNameFromAddress(email)).toBeNull();
   }
+});
+
+// Whoever answers a company's privacy desk writes to people who asked to be deleted. Those replies made
+// them contacts, next in line to be looked up on the web.
+describe("requests about someone's own data", () => {
+  test.each([
+    "Re: [privacy] take me off your books",
+    "[Privacy] A question about my records",
+    "Re: Delete my Example account",
+    "GDPR erasure request",
+    "Deletion request under GDPR",
+    "CCPA request for my records",
+    "We received your account deletion request",
+    "Your data deletion request",
+    "Please delete my profile data",
+    "Request for complete account deletion",
+    "Delete Account",
+    "You've been unsubscribed from Example emails",
+    "We received your request to stop marketing emails",
+  ])("%s", (subject) => {
+    expect(isRequestMail(subject)).toBe(true);
+  });
+
+  test.each([
+    null,
+    "",
+    "Terms of Service and Privacy Policy?",
+    "GDPR compliance vendors",
+    "How to delete a branch",
+    "I deleted my account by mistake",
+    "Can we close the data room on Friday?",
+    "Request for a new account manager",
+    "Data platform intro",
+  ])("not %p", (subject) => {
+    expect(isRequestMail(subject)).toBe(false);
+  });
+
+  test("answering one does not add the sender; other mail you send still does", () => {
+    const to = (headers: Record<string, string>) =>
+      interactionFromMail(mail({ From: "me@example.com", ...headers }), ME);
+    expect(
+      to({ To: "robin@example.net", Subject: "Re: [privacy] Delete my data" }),
+    ).toMatchObject({ mayCreatePeople: false });
+    expect(
+      to({
+        To: "robin@example.net",
+        Cc: "Privacy <privacy@example.com>",
+        Subject: "Re: my account",
+      }),
+    ).toMatchObject({ mayCreatePeople: false });
+    expect(to({ To: "robin@example.net", Subject: "Lunch?" })).toMatchObject({
+      mayCreatePeople: true,
+    });
+  });
 });

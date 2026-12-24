@@ -150,6 +150,11 @@ The rules live in `packages/core/src/mail.ts` and are the same everywhere Ambit 
   `support@`, `info@` or `billing@`, is left out of mail and meetings, so copying your team's alias
   doesn't make it a relationship. Someone who writes from one (a founder on `info@`) isn't picked
   up that way; add them as a contact.
+- **Requests about someone's own data don't make them a contact.** When you answer someone who asked
+  to have their account deleted, their data erased or marketing mail stopped, your reply doesn't add
+  them. Ambit tells from the subject ("Account deletion request", "[privacy] ...") or from a
+  `privacy@`, `dpo@` or `unsubscribe@` address among the recipients. Someone already in your network
+  stays, and the mail counts. The subjects are recognised in English.
 - **Rooms, everyone lists and note-taking bots are not people**, even when a calendar lists them as
   ordinary guests: `boston-1@`, `all@`, `notetaker@`.
 - **Meetings** count for everyone who came, and can add them. Rooms, people who declined,
@@ -180,3 +185,10 @@ While `ambit mcp` runs, it syncs every connected account in the background every
 - `ambit disconnect <account>` signs out and tells Google to forget Ambit's access. `--forget` also
   deletes every interaction the account brought in. People it added stay, with anything else you
   know about them.
+- `ambit remove <id>` removes a person and everything about them, for good. Later syncs and imports
+  don't add them again: Ambit keeps a one-way fingerprint of their email addresses and LinkedIn
+  profile, not the addresses. `--backups` removes them from the daily backups too. `ambit let-back
+  <email>` lifts it. Someone with only a name or a phone number can't be recognised, so importing
+  them again adds them.
+- `ambit requests` lists people who are here only because they asked to be deleted or unsubscribed,
+  from before Ambit left such mail out. They are never offered for looking up on the web.

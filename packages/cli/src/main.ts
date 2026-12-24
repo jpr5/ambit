@@ -43,6 +43,7 @@ import {
   type ExportFormat,
   exportPeople,
   listBackups,
+  removeFromBackups,
   openSqlite,
   type PersonSummary,
   restoreDatabase,
@@ -81,6 +82,12 @@ Commands:
   not-same <id> <id>           Two entries are two people: stop suggesting them as one.
   merge <keep-id> <other-id>   Merge two people by hand.
   split <merge-id>             Undo a merge.
+  remove <id>... [--yes] [--backups]
+                               Remove people and everything about them, for good. No later sync or
+                               import adds them again. Shows who first; --yes does it. --backups
+                               removes them from the daily backups too.
+  let-back <email>             Let someone you removed be added again.
+  requests                     People here only because they asked to be deleted or unsubscribed.
   export [--format F] [--out FILE] [--tag TAG]
                                Everyone, or everyone with a tag, as json (default), csv or vcard.
   backup                       Save today's backup beside the database; the newest 7 are kept.
@@ -345,6 +352,8 @@ export async function run(
       account: { type: "string" },
       tenant: { type: "string" },
       forget: { type: "boolean", default: false },
+      yes: { type: "boolean", default: false },
+      backups: { type: "boolean", default: false },
       "no-sync": { type: "boolean", default: false },
       port: { type: "string" },
       "no-browser": { type: "boolean", default: false },
@@ -965,6 +974,77 @@ export async function run(
           throw new UsageError("Give the merge id (see: ambit merges).");
         await store.split(scope, mergeId);
         print("Split. Both people are back as they were.");
+        return 0;
+      }
+      case "remove": {
+        if (args.length === 0)
+          throw new UsageError("Give the id of each person to remove.");
+        const people = [];
+        for (const id of new Set(args)) {
+          const person = await store.getPerson(scope, id);
+          if (!person)
+            throw new UsageError(`No person ${id}. Nothing was removed.`);
+          people.push(person);
+        }
+        if (!values.yes) {
+          for (const p of people) {
+            const email =
+              p.identifiers.find((i) => i.kind === "email")?.raw ?? null;
+            print(
+              `${[nameText(p.name, email), email].filter(Boolean).join(" · ")}  ${p.id}`,
+            );
+          }
+          print(
+            `Nothing removed yet. Add --yes to remove ${people.length === 1 ? "them" : `these ${people.length}`} and everything about them. It cannot be undone.`,
+          );
+          return 1;
+        }
+        const ids = people.map((p) => p.id);
+        // Backups first: if one cannot be changed, nobody is gone from here but still there.
+        let changed = 0;
+        if (values.backups) {
+          const entries: string[] = [];
+          for (const id of ids)
+            entries.push(...(await store.entriesOf(scope, id)));
+          changed = await removeFromBackups(dbPath, entries);
+        }
+        let removed = 0;
+        for (const id of ids)
+          if (await store.removePerson(scope, id)) removed++;
+        print(
+          `Removed ${removed === 1 ? "1 person" : `${removed} people`}. No sync or import will add them again.`,
+        );
+        const held = listBackups(dbPath).length;
+        if (values.backups)
+          print(`Also removed from ${changed} of ${held} backups.`);
+        else if (held > 0)
+          print(
+            `Your ${held === 1 ? "backup" : `${held} backups`} may still hold them; the newest 7 are kept.`,
+          );
+        return 0;
+      }
+      case "let-back": {
+        const [address] = args;
+        if (!address)
+          throw new UsageError("Give the email address of who to let back.");
+        const lifted = await store.letBack(scope, address);
+        print(
+          lifted
+            ? "They can be added again, by your next import, mail to them or meeting with them."
+            : "Nobody you removed had that address.",
+        );
+        return lifted ? 0 : 1;
+      }
+      case "requests": {
+        const found = await store.onlyFromRequests(scope);
+        if (values.json) print(JSON.stringify(found, null, 2));
+        else if (found.length === 0)
+          print("Nobody is here only because of such a request.");
+        else {
+          for (const { person, subjects } of found)
+            print(`${summaryLine(person)}\n  ${subjects.join("\n  ")}`);
+          print("Remove any of them with: ambit remove <id>...");
+        }
         return 0;
       }
       case "export": {

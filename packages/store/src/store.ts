@@ -13,6 +13,7 @@ import {
   explainCooling,
   explainScore,
   type FoundInteraction,
+  isRequestMail,
   type Interaction,
   type RelationshipScore,
   scoreRelationship,
@@ -44,6 +45,7 @@ import {
   namesPlace,
   normalizeAsOf,
   normalizeEmail,
+  normalizeLinkedInUrl,
   type SharedContact,
   type SharedEvent,
   sharedContacts,
@@ -242,7 +244,10 @@ export type InteractionReport = {
   added: number;
   /** People added to the network: people you wrote to or met with. */
   newPeople: number;
-  /** Counterparts left out because they are not in your network and you never wrote to or met them. */
+  /**
+   * Counterparts left out: not in your network, and you never wrote to or met them, only answered
+   * their request about their own data, or removed them.
+   */
   unknownSkipped: number;
 };
 
@@ -847,10 +852,19 @@ export class AmbitStore {
         warnings: [...parsed.warnings],
       };
       const index = this.index(scope, tx);
+      let keptOut = 0;
       for (const record of parsed.records) {
         const plan = await planImport(index, record);
         if (plan.action === "skip") {
           report.skipped++;
+          continue;
+        }
+        if (
+          plan.action === "create" &&
+          (await this.isKeptOut(tx, scope, plan.keys))
+        ) {
+          report.skipped++;
+          keptOut++;
           continue;
         }
         const personId = await this.applyPlan(
@@ -874,6 +888,10 @@ export class AmbitStore {
           report.merged += plan.merges.length;
         }
       }
+      if (keptOut > 0)
+        report.warnings.push(
+          `${keptOut === 1 ? "1 person you removed was" : `${keptOut} people you removed were`} left out. To let someone back: ambit let-back <email>`,
+        );
       await this.event(tx, scope, "import", sourceId, {
         label: file.label,
         format: parsed.format,
@@ -1918,7 +1936,11 @@ export class AmbitStore {
           record.emails = [counterpart.email];
           const plan = await planImport(index, record);
           if (plan.action === "skip") continue;
-          if (plan.action === "create" && !interaction.mayCreatePeople) {
+          if (
+            plan.action === "create" &&
+            (!interaction.mayCreatePeople ||
+              (await this.isKeptOut(tx, scope, plan.keys)))
+          ) {
             report.unknownSkipped++;
             continue;
           }
@@ -2048,6 +2070,191 @@ export class AmbitStore {
       };
     }
     return coverage;
+  }
+
+  // Removing people.
+
+  /** What stands for an address someone was removed with: a one-way fingerprint, never the address. */
+  private fingerprint(scope: Scope, kind: string, value: string): string {
+    return new Bun.CryptoHasher("sha256")
+      .update(`${scope.tenantId}/${scope.ownerId}/${kind}/${value}`)
+      .digest("hex");
+  }
+
+  /** Whether a record is of someone the user removed. */
+  private async isKeptOut(
+    tx: SqlDriver,
+    scope: Scope,
+    keys: RecordKeys,
+  ): Promise<boolean> {
+    for (const id of keys.identifiers) {
+      const [row] = await tx.all(
+        "SELECT id FROM kept_out WHERE tenant_id = ? AND owner_id = ? AND fingerprint = ?",
+        [
+          scope.tenantId,
+          scope.ownerId,
+          this.fingerprint(scope, id.kind, id.value),
+        ],
+      );
+      if (row) return true;
+    }
+    return false;
+  }
+
+  /** A person's id with those of everyone merged into them: a backup may hold them apart. */
+  async entriesOf(
+    scope: Scope,
+    personId: string,
+    tx: SqlDriver = this.db,
+  ): Promise<string[]> {
+    const live = await this.resolvePersonId(tx, scope, personId);
+    if (!live) return [];
+    const rows = await tx.all<{ id: string }>(
+      "SELECT id FROM people WHERE (id = ? OR merged_into = ?) AND tenant_id = ? AND owner_id = ?",
+      [live, live, scope.tenantId, scope.ownerId],
+    );
+    return rows.map((r) => r.id);
+  }
+
+  /**
+   * Remove a person and everything held about them, with everyone merged into them. This cannot be
+   * undone. Their email addresses and LinkedIn profile are kept only as fingerprints, so no later
+   * sync or import adds them again; {@link letBack} lifts that. Someone known by a name or a phone
+   * number alone cannot be recognised, so an import can add them again.
+   */
+  async removePerson(
+    scope: Scope,
+    personId: string,
+  ): Promise<{ interactions: number; facts: number; keptOut: number } | null> {
+    const s = [scope.tenantId, scope.ownerId];
+    return this.db.transaction(async (tx) => {
+      const live = await this.resolvePersonId(tx, scope, personId);
+      if (!live) return null;
+      const group = await this.entriesOf(scope, live, tx);
+      const marks = group.map(() => "?").join(", ");
+      const strong = await tx.all<{ kind: string; value: string }>(
+        `SELECT kind, value FROM identifiers WHERE person_id IN (${marks}) AND kind IN ('email', 'linkedin') AND tenant_id = ? AND owner_id = ?`,
+        [...group, ...s],
+      );
+      for (const id of strong) {
+        await tx.run(
+          "INSERT INTO kept_out (id, tenant_id, owner_id, fingerprint, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (tenant_id, owner_id, fingerprint) DO NOTHING",
+          [
+            this.id(),
+            ...s,
+            this.fingerprint(scope, id.kind, id.value),
+            this.now(),
+          ],
+        );
+      }
+      const companies = await tx.all<{ company_id: string }>(
+        `SELECT DISTINCT company_id FROM roles WHERE person_id IN (${marks}) AND tenant_id = ? AND owner_id = ?`,
+        [...group, ...s],
+      );
+      const deleted: Record<string, number> = {};
+      for (const table of PERSON_TABLES) {
+        const rows = await tx.all(
+          `DELETE FROM ${table} WHERE (person_id IN (${marks}) OR origin_person_id IN (${marks})) AND tenant_id = ? AND owner_id = ? RETURNING id`,
+          [...group, ...group, ...s],
+        );
+        deleted[table] = rows.length;
+      }
+      for (const [table, a, b] of [
+        ["merges", "kept_person_id", "merged_person_id"],
+        ["not_same", "person_a", "person_b"],
+        ["person_links", "person_a", "person_b"],
+      ]) {
+        await tx.run(
+          `DELETE FROM ${table} WHERE (${a} IN (${marks}) OR ${b} IN (${marks})) AND tenant_id = ? AND owner_id = ?`,
+          [...group, ...group, ...s],
+        );
+      }
+      // The history of what was done to them, which can quote an address a merge matched on.
+      for (const id of group) {
+        await tx.run(
+          "DELETE FROM events WHERE (subject_id = ? OR data LIKE ?) AND tenant_id = ? AND owner_id = ?",
+          [id, `%${id}%`, ...s],
+        );
+      }
+      // A company only they were at says where they worked.
+      for (const { company_id } of companies) {
+        await tx.run(
+          "DELETE FROM companies WHERE id = ? AND tenant_id = ? AND owner_id = ? AND NOT EXISTS (SELECT 1 FROM roles WHERE roles.company_id = companies.id)",
+          [company_id, ...s],
+        );
+      }
+      await tx.run(
+        `DELETE FROM people WHERE id IN (${marks}) AND id <> ? AND tenant_id = ? AND owner_id = ?`,
+        [...group, live, ...s],
+      );
+      await tx.run(
+        "DELETE FROM people WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+        [live, ...s],
+      );
+      await this.event(tx, scope, "person_removed", null, {
+        keptOut: strong.length,
+      });
+      return {
+        interactions: deleted.interactions ?? 0,
+        facts: deleted.facts ?? 0,
+        keptOut: strong.length,
+      };
+    });
+  }
+
+  /** Let someone removed be added again, by their email address or LinkedIn profile. */
+  async letBack(scope: Scope, address: string): Promise<boolean> {
+    const email = normalizeEmail(address);
+    const linkedin = email ? null : normalizeLinkedInUrl(address);
+    const [kind, value] = email ? ["email", email] : ["linkedin", linkedin];
+    if (!kind || !value) return false;
+    const lifted = await this.db.all(
+      "DELETE FROM kept_out WHERE tenant_id = ? AND owner_id = ? AND fingerprint = ? RETURNING id",
+      [scope.tenantId, scope.ownerId, this.fingerprint(scope, kind, value)],
+    );
+    return lifted.length > 0;
+  }
+
+  /**
+   * People here only because of requests about their own data: every message with them is one
+   * (`isRequestMail`), and nothing else is known about them. Networks made before Ambit left such
+   * mail out hold some. Nothing is removed: the user looks, then uses {@link removePerson}.
+   */
+  async onlyFromRequests(
+    scope: Scope,
+  ): Promise<{ person: PersonSummary; subjects: string[] }[]> {
+    const s = [scope.tenantId, scope.ownerId];
+    const rows = await this.db.all<{
+      person_id: string;
+      kind: string;
+      subject: string | null;
+    }>(
+      `SELECT i.person_id, i.kind, i.subject FROM interactions i JOIN people p ON p.id = i.person_id
+       WHERE i.tenant_id = ? AND i.owner_id = ? AND p.closeness IS NULL AND p.pinned_score IS NULL
+         AND NOT EXISTS (SELECT 1 FROM roles r WHERE r.person_id = p.id)
+         AND NOT EXISTS (SELECT 1 FROM facts f WHERE f.person_id = p.id AND f.status <> 'removed')
+         AND NOT EXISTS (SELECT 1 FROM person_tags t WHERE t.person_id = p.id)
+         AND NOT EXISTS (SELECT 1 FROM person_links l WHERE (l.person_a = p.id OR l.person_b = p.id) AND l.removed_at IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM appearances a JOIN sources o ON o.id = a.source_id WHERE a.person_id = p.id AND o.kind = 'file')
+       ORDER BY i.at DESC, i.id`,
+      s,
+    );
+    const subjects = new Map<string, Set<string> | null>();
+    for (const r of rows) {
+      const held = subjects.get(r.person_id);
+      if (held === null) continue;
+      if (r.kind !== "email" || !isRequestMail(r.subject))
+        subjects.set(r.person_id, null);
+      else subjects.set(r.person_id, (held ?? new Set()).add(r.subject ?? ""));
+    }
+    const ids = [...subjects].flatMap(([id, held]) => (held ? [id] : []));
+    const people: PersonSummary[] = [];
+    for (let i = 0; i < ids.length; i += 500)
+      people.push(...(await this.summaries(scope, ids.slice(i, i + 500))));
+    return people.map((person) => ({
+      person,
+      subjects: [...(subjects.get(person.id) ?? [])],
+    }));
   }
 
   // Relationships: scores, closeness, going cold.
@@ -3220,6 +3427,7 @@ export class AmbitStore {
   /**
    * Who in a group is due to be looked up on the web: never, or not for `staleDays`. Whoever the user
    * meets soonest comes first, then their closest. Asking again after some are done carries on.
+   * People here only because they asked to be deleted or unsubscribed are never offered.
    */
   async lookupQueue(
     scope: Scope,
@@ -3247,9 +3455,13 @@ export class AmbitStore {
       ? new Set<string>()
       : await this.colleagues(scope);
     const everyone = await this.everyRelationship(scope, now);
+    const requests = new Set(
+      (await this.onlyFromRequests(scope)).map((r) => r.person.id),
+    );
     const fits = everyone.filter(
       (r) =>
         !colleagues.has(r.id) &&
+        !requests.has(r.id) &&
         (group.everyone === true ||
           named.has(r.id) ||
           r.interactions.some((i) =>

@@ -768,6 +768,29 @@ export const TOOLS: Tool[] = [
           };
     },
   },
+  {
+    name: "remove_person",
+    title: "Remove a person",
+    description:
+      "Remove one person and everything about them from the user's network, for good. Only when the user asks for that person to be removed, or to be forgotten; for one wrong detail use forget_fact. It cannot be undone, and no later sync or import adds them again. Give the id from search_people, and make sure it is the right person first.",
+    inputSchema: z.strictObject({
+      person_id: z.string().describe("The person's id, from search_people."),
+    }),
+    annotations: { title: "Remove a person", ...REMOVES },
+    async call(args, { store, scope }) {
+      const id = text(args.person_id, "person_id", true);
+      const removed = await store.removePerson(scope, id);
+      return removed
+        ? plain(
+            "Removed, with everything about them. Daily backups may still hold them: `ambit remove` with --backups clears those.",
+            { removed: true },
+          )
+        : {
+            content: [{ type: "text", text: `No person with id ${id}.` }],
+            isError: true,
+          };
+    },
+  },
 ];
 
 export { type Tool, type ToolContext, ToolInputError, type ToolResult };

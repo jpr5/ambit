@@ -52,7 +52,7 @@ export const ADDS = {
   idempotentHint: true,
   openWorldHint: false,
 };
-/** Takes something away. Reversible, but a client should ask first. */
+/** Takes something away: a client should ask first. */
 export const REMOVES = {
   readOnlyHint: false,
   destructiveHint: true,

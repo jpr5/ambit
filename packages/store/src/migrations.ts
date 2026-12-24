@@ -299,4 +299,19 @@ CREATE TABLE person_pages (
 CREATE INDEX person_pages_by_person ON person_pages (person_id);
 `,
   },
+  {
+    version: 8,
+    name: "people the user removed, kept out",
+    // A fingerprint of each address, never the address: enough to know it again, and no more.
+    sql: `
+CREATE TABLE kept_out (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  UNIQUE (tenant_id, owner_id, fingerprint)
+);
+`,
+  },
 ];

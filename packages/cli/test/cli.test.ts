@@ -41,6 +41,29 @@ async function ambit(db: string, ...args: string[]) {
 }
 
 describe("ambit", () => {
+  test("remove shows who first, then removes them for good, backups too", async () => {
+    const db = freshDb();
+    const file = `${FIXTURES}linkedin/connections-full.csv`;
+    await ambit(db, "import", file);
+    await ambit(db, "backup");
+    const [sam] = JSON.parse(
+      (await ambit(db, "people", "Sam Rivera", "--json")).stdout,
+    ) as { id: string }[];
+    const id = sam?.id ?? "";
+    const asked = await ambit(db, "remove", id);
+    expect(asked.code).toBe(1);
+    expect(asked.stdout).toContain("Sam Rivera");
+    expect(asked.stdout).toContain("Nothing removed yet.");
+    expect((await ambit(db, "remove", id, "nobody", "--yes")).code).toBe(2);
+    expect((await ambit(db, "person", id)).code).toBe(0);
+    const done = await ambit(db, "remove", id, "--yes", "--backups");
+    expect(done.stdout).toContain("Removed 1 person.");
+    expect(done.stdout).toContain("Also removed from 1 of 1 backups.");
+    expect((await ambit(db, "people", "Sam Rivera")).stdout).not.toContain(id);
+    expect((await ambit(db, "requests")).stdout).toContain("Nobody is here");
+    expect((await ambit(db, "let-back", "nobody@example.com")).code).toBe(1);
+  }, 30_000);
+
   test("in, find, link, mutual, intro, guests and export --tag", async () => {
     const db = freshDb();
     await ambit(db, "import", `${FIXTURES}linkedin/connections-full.csv`);

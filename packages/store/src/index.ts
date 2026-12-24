@@ -2,6 +2,7 @@ export {
   backupDatabase,
   backupDirectory,
   listBackups,
+  removeFromBackups,
   restoreDatabase,
 } from "./backup";
 export {

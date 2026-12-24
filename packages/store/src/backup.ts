@@ -5,6 +5,8 @@
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { openSqlite } from "./driver";
+import { AmbitStore } from "./store";
 
 const NAME = /^ambit-(\d{4}-\d{2}-\d{2})\.db$/;
 
@@ -83,4 +85,32 @@ export function restoreDatabase(
     source.close();
   }
   return { saved };
+}
+
+/**
+ * Remove people from every backup as well, so a restore does not bring them back. A backup keeps the
+ * ids people had when it was made. Returns how many backups held any of them.
+ */
+export async function removeFromBackups(
+  databasePath: string,
+  personIds: readonly string[],
+): Promise<number> {
+  let changed = 0;
+  for (const path of listBackups(databasePath)) {
+    const db = openSqlite(path);
+    try {
+      const store = await AmbitStore.open(db);
+      const scope = await store.localScope();
+      let removed = 0;
+      for (const id of personIds)
+        if (await store.removePerson(scope, id)) removed++;
+      if (removed > 0) changed++;
+      // One file again, with nothing deleted left in it.
+      await db.exec("VACUUM");
+      await db.exec("PRAGMA journal_mode = DELETE");
+    } finally {
+      await db.close();
+    }
+  }
+  return changed;
 }
