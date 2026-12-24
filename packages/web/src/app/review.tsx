@@ -51,20 +51,38 @@ export function PersonReview({
   items,
   title,
   decide,
+  putOff,
 }: ToReview & {
   /** Their name, as a link where there is a page to go to. */
   title: ReactNode;
   /** Saves a decision; throws when it was not saved. */
   decide: (ids: string[], action: FactAction) => Promise<void>;
+  /** Moves the person to the end of the review, or back; throws when it was not saved. */
+  putOff: (later: boolean) => Promise<void>;
 }) {
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const [confirmed, setConfirmed] = useState<string[]>([]);
-  const [saving, setSaving] = useState<FactAction | null>(null);
+  const [later, setLater] = useState(false);
+  const [saving, setSaving] = useState<FactAction | "later" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const act = async (ids: string[], action: FactAction) => {
-    setSaving(action);
+  const save = async (
+    what: FactAction | "later",
+    work: () => Promise<void>,
+  ) => {
+    setSaving(what);
     setError(null);
     try {
+      await work();
+    } catch (e) {
+      setError(
+        `Not saved: ${e instanceof Error ? e.message : String(e)}. Try again.`,
+      );
+    } finally {
+      setSaving(null);
+    }
+  };
+  const act = (ids: string[], action: FactAction) =>
+    save(action, async () => {
       await decide(ids, action);
       if (action === "confirm") setConfirmed(ids);
       else if (action === "reopen") setConfirmed([]);
@@ -76,14 +94,12 @@ export function PersonReview({
             else next.delete(id);
           return next;
         });
-    } catch (e) {
-      setError(
-        `Not saved: ${e instanceof Error ? e.message : String(e)}. Try again.`,
-      );
-    } finally {
-      setSaving(null);
-    }
-  };
+    });
+  const wait = (value: boolean) =>
+    save("later", async () => {
+      await putOff(value);
+      setLater(value);
+    });
   const failed = error ? (
     <p role="alert" className="mt-2 text-sm text-red-700">
       {error}
@@ -104,6 +120,24 @@ export function PersonReview({
       Undo
     </button>
   );
+  if (later)
+    return (
+      <li className="flex items-center gap-3 px-4 py-3 text-stone-500">
+        <span className="flex-1">
+          Not now: {name} is at the end of the list.
+        </span>
+        {failed}
+        <button
+          type="button"
+          className={button}
+          aria-label={`Undo not now for ${name}`}
+          disabled={saving !== null}
+          onClick={() => wait(false)}
+        >
+          Undo
+        </button>
+      </li>
+    );
   if (confirmed.length > 0 || waiting.length === 0) {
     const done = confirmed.length > 0;
     return (
@@ -154,6 +188,16 @@ export function PersonReview({
             Remove all
           </button>
         ) : null}
+        <button
+          type="button"
+          className={button}
+          aria-label={`Not now for ${name}`}
+          title="Decides nothing: they move to the end of the list."
+          disabled={saving !== null}
+          onClick={() => wait(true)}
+        >
+          Not now
+        </button>
       </div>
       <ul aria-label={`Found for ${name}`} className="mt-2 space-y-2">
         {items.map((item) => {

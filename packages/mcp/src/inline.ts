@@ -1,6 +1,6 @@
 /**
  * Ambit inside the chat: the review, as an MCP App (the io.modelcontextprotocol/ui extension). One
- * tool shows it. Two more serve the view itself and are hidden from the model; deciding also needs a
+ * tool shows it. Three more serve the view itself and are hidden from the model; deciding also needs a
  * ticket that only the view holds, so in a client that shows every tool to its model, the model
  * still cannot confirm anything for the user.
  *
@@ -123,7 +123,7 @@ export const DRAWN_REVIEW: Tool[] = [
             ),
           ]),
           "",
-          "Draw these in the chat, everything a person's together: their name, each finding with a link to its page, one plain checkbox to confirm the person and one on each finding to mark it wrong. Tick nothing yourself. One Save button sends the choices back as a message, by code, such as: Ambit review: confirm a1b2c3, d4e5f6; remove 0f9e8d. A finding marked wrong is removed; the rest of a confirmed person is confirmed; anyone left alone stays waiting. Then call save_review with exactly those codes.",
+          "Draw these in the chat, everything a person's together: their name, each finding with a link to its page, one plain checkbox to confirm the person, one to put them off (Not now), and one on each finding to mark it wrong. Tick nothing yourself. One Save button sends the choices back as a message, by code, such as: Ambit review: confirm a1b2c3, d4e5f6; remove 0f9e8d; later 7c6b5a. A finding marked wrong is removed; the rest of a confirmed person is confirmed; for Not now send one code of that person's; anyone left alone stays waiting where they are. Then call save_review with exactly those codes.",
         ].join("\n"),
       );
     },
@@ -132,8 +132,14 @@ export const DRAWN_REVIEW: Tool[] = [
     name: "save_review",
     title: "Save the user's review",
     description:
-      "Save what the user chose in a review you drew from review_to_draw. Only with the codes the user picked or named themselves: never decide for them, never confirm because something looks right. What they remove is not saved again.",
-    inputSchema: z.strictObject({ confirm: CODES, remove: CODES }),
+      "Save what the user chose in a review you drew from review_to_draw. Only with the codes the user picked or named themselves: never decide for them, never confirm because something looks right. What they remove is not saved again; whoever they put off moves to the end of the review.",
+    inputSchema: z.strictObject({
+      confirm: CODES,
+      remove: CODES,
+      later: CODES.describe(
+        "One code of each person to put off: they move to the end, with nothing decided.",
+      ),
+    }),
     annotations: { title: "Save the user's review", ...REMOVES },
     async call(args, { store, scope }) {
       const all = await store.peopleToReview(scope);
@@ -149,7 +155,11 @@ export const DRAWN_REVIEW: Tool[] = [
         });
       const confirm = facts(args.confirm);
       const remove = facts(args.remove);
-      if (confirm.length + remove.length === 0)
+      const putOff = new Set(facts(args.later));
+      const later = all.filter((p) =>
+        p.items.some((i) => putOff.has(i.factId)),
+      );
+      if (confirm.length + remove.length + later.length === 0)
         throw new ToolInputError("Give the codes the user chose");
       if (confirm.some((id) => remove.includes(id)))
         throw new ToolInputError(
@@ -158,9 +168,11 @@ export const DRAWN_REVIEW: Tool[] = [
       if (confirm.length > 0)
         await store.reviewFacts(scope, confirm, "confirm");
       if (remove.length > 0) await store.reviewFacts(scope, remove, "remove");
+      for (const { person } of later)
+        await store.reviewLater(scope, person.id, true);
       const left = await store.peopleToReview(scope);
       return plain(
-        `Saved: ${confirm.length} confirmed, ${remove.length} removed. Still waiting: ${left.reduce((n, p) => n + p.items.length, 0)}, about ${left.length === 1 ? "1 person" : `${left.length} people`}.`,
+        `Saved: ${confirm.length} confirmed, ${remove.length} removed${later.length > 0 ? `, ${later.length === 1 ? "1 person" : `${later.length} people`} put off` : ""}. Still waiting: ${left.reduce((n, p) => n + p.items.length, 0)}, about ${left.length === 1 ? "1 person" : `${left.length} people`}.`,
         { confirmed: confirm.length, removed: remove.length },
       );
     },
@@ -206,6 +218,26 @@ export const VIEW_TOOLS: Tool[] = [
         scope,
         args.fact_ids as string[],
         args.action as FactAction,
+      );
+      return plain("Saved.", { done });
+    },
+  },
+  {
+    name: "review_later",
+    title: "Put a person off",
+    description: "For Ambit's own view in the chat. Use review_findings.",
+    inputSchema: z.strictObject({
+      ticket: TICKET,
+      person_id: z.string(),
+      later: z.boolean(),
+    }),
+    annotations: { title: "Put a person off", ...REMOVES },
+    async call(args, { store, scope }) {
+      checked(args, scope);
+      const done = await store.reviewLater(
+        scope,
+        args.person_id as string,
+        args.later as boolean,
       );
       return plain("Saved.", { done });
     },

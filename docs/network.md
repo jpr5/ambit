@@ -38,10 +38,12 @@ own tools.
 
 ## Reviewing in the chat
 
-`review_findings` shows Ambit's own view in the chat, in clients that support MCP Apps: each click is
-saved at once. Claude does not show a local server's view in chats that run in the cloud. There, and
-in any client that can draw but not show views, `review_to_draw` gives your client the next few people
-to draw itself, and `save_review` saves what you picked. In your browser, `ambit open` always works.
+`review_findings` shows Ambit's own view in the chat, in clients that support MCP Apps: each click
+is saved at once. Claude does not show a local server's view in chats that run in the cloud. There,
+and in any client that can draw but not show views, `review_to_draw` gives your client the next few
+people to draw itself, and `save_review` saves what you picked. **Not now** decides nothing: that
+person moves to the end until something new is found about them. In your browser, `ambit open`
+always works.
 
 Either way you decide. Ambit's own view holds a ticket your client's model never sees. With a drawn
 review, Ambit relies on your client to pass on only what you chose, and your client can ask you before

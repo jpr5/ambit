@@ -48,6 +48,11 @@ async function decide(ids: string[], action: FactAction) {
   if (done !== ids.length) throw new Error("something changed meanwhile");
 }
 
+async function putOff(personId: string, later: boolean) {
+  const { done } = await call("review_later", { person_id: personId, later });
+  if (!done) throw new Error("that person is no longer there");
+}
+
 function Review() {
   const [people, setPeople] = useState<ToReview[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +98,7 @@ function Review() {
               </span>
             }
             decide={decide}
+            putOff={(later) => putOff(r.person.id, later)}
           />
         ))}
       </ul>

@@ -98,6 +98,8 @@ export const api = {
   review: () => call<ToReview[]>("GET", "/review"),
   reviewFacts: (ids: string[], action: FactAction) =>
     call<{ done: number }>("POST", `/review/${action}`, { ids }),
+  reviewLater: (id: string, later: boolean) =>
+    call("POST", `/people/${encodeURIComponent(id)}/review-later`, { later }),
   fact: (id: string, action: "confirm" | "remove" | "restore") =>
     call<{ ok: true }>(
       "POST",

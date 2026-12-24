@@ -314,4 +314,11 @@ CREATE TABLE kept_out (
 );
 `,
   },
+  {
+    version: 9,
+    name: "people put off in the review",
+    sql: `
+ALTER TABLE people ADD COLUMN review_later_at BIGINT;
+`,
+  },
 ];

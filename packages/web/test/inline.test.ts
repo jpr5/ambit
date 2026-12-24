@@ -157,6 +157,27 @@ describe.skipIf(!existsSync(chromium.executablePath()) && !process.env.CI)(
       await page.close();
     }, 20_000);
 
+    test("not now moves the person to the end, decides nothing, and can be undone", async () => {
+      const ada = await find("Ada Park", "Won a prize");
+      const order = async () =>
+        (await store.peopleToReview(scope)).map((p) => p.person.id);
+      const before = await order();
+      const [first] = await store.peopleToReview(scope);
+      const name = first?.person.name;
+      const { page, view } = await show(real);
+      await view.getByRole("button", { name: `Not now for ${name}` }).click();
+      await view.getByText(`Not now: ${name}`).waitFor();
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/inline-later.png` });
+      expect((await order()).at(-1)).toBe(first?.person.id);
+      expect(await statuses(ada)).toEqual({ "Won a prize": "captured" });
+      await view
+        .getByRole("button", { name: `Undo not now for ${name}` })
+        .click();
+      await view.getByRole("button", { name: `Not now for ${name}` }).waitFor();
+      expect(await order()).toEqual(before);
+      await page.close();
+    }, 20_000);
+
     test("a click that could not be saved says so, and nothing looks decided", async () => {
       const { page, view } = await show(
         async (p) =>

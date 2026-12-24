@@ -519,6 +519,9 @@ function PersonOnPage(props: ToReview) {
           predicate: (q) => q.queryKey[0] !== "review",
         });
       }}
+      putOff={async (later) => {
+        await api.reviewLater(person.id, later);
+      }}
     />
   );
 }
@@ -538,7 +541,7 @@ export function ReviewPage() {
       <p className={`${quiet} mb-6`}>
         What your AI client saved from conversations and the web, whoever you're
         closest to first. Take out what's wrong with ✕, then confirm the rest.
-        What you remove won't be saved again.
+        What you remove won't be saved again. Not now moves someone to the end.
       </p>
       {!review.data ? (
         <Loading error={review.error} what="what to review" />

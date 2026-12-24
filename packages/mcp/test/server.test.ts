@@ -704,6 +704,37 @@ describe("a review the client draws", () => {
     );
     expect(await waiting()).toEqual(["Won a prize"]);
   });
+
+  test("whoever is put off goes to the end, and comes back when something new is found", async () => {
+    const env = await connect(["vcard/apple-3.0.vcf"]);
+    const find = async (name: string, value: string) => {
+      const [person] = await env.store.searchPeople(env.scope, name);
+      await env.store.addFact(env.scope, person?.id ?? "", {
+        kind: "news",
+        value,
+        status: "captured",
+        sourceKind: "research",
+        sourceRef: "https://www.example.org/news",
+      });
+    };
+    const order = async () =>
+      (await env.store.peopleToReview(env.scope)).map((p) => p.person.name);
+    await find("Sam Rivera", "Opened a workshop");
+    await find("Ada Park", "Won a prize");
+    const [first, second] = await order();
+    const drawn = (await env.call("review_to_draw")).content[0]?.text ?? "";
+    const [code] = [...drawn.matchAll(/\[([0-9a-f]+)\] news/g)].map(
+      (m) => m[1],
+    );
+    const saved = await env.call("save_review", { later: [code] });
+    expect(saved.content[0]?.text).toBe(
+      "Saved: 0 confirmed, 0 removed, 1 person put off. Still waiting: 2, about 2 people.",
+    );
+    expect(await order()).toEqual([second, first] as string[]);
+    await Bun.sleep(5);
+    await find(first ?? "", "Moved to Porto");
+    expect(await order()).toEqual([first, second] as string[]);
+  });
 });
 
 describe("mail and calendar read through the client's own connectors", () => {

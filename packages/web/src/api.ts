@@ -123,6 +123,16 @@ export function createApi({ store, scope, token, hosts }: ApiOptions) {
     return c.json({ closeness });
   });
 
+  // Decides nothing: the person goes to the end of the review.
+  api.post("/people/:id/review-later", async (c) => {
+    const { later } = await c.req.json<{ later?: unknown }>();
+    if (typeof later !== "boolean")
+      return c.json({ error: "later is true or false" }, 400);
+    return (await store.reviewLater(scope, c.req.param("id"), later))
+      ? c.json({ later })
+      : c.json({ error: "No such person" }, 404);
+  });
+
   api.get("/review", async (c) => c.json(await store.peopleToReview(scope)));
 
   // Several facts at once: everything found about one person.

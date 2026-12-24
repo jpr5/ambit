@@ -156,6 +156,13 @@ describe("what the page does", () => {
       400,
     );
     expect((await call("POST", "/review/shred", { ids })).status).toBe(404);
+    expect(
+      (await call("POST", "/people/nobody/review-later", { later: true }))
+        .status,
+    ).toBe(404);
+    expect((await call("POST", "/people/nobody/review-later", {})).status).toBe(
+      400,
+    );
     // An imported detail was never up for review, so it cannot be put back there.
     const [sam] = await store.searchPeople(scope, "Sam Rivera");
     const imported = (await store.getPerson(scope, sam?.id ?? ""))?.facts.find(

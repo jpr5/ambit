@@ -3768,7 +3768,30 @@ export class AmbitStore {
     }));
   }
 
-  /** What waits for review, a person at a time, whoever the user is closest to first. */
+  /**
+   * Put a person at the end of the review, until something new is found about them; or take that
+   * back. Nothing is decided. False when there is no such person.
+   */
+  async reviewLater(
+    scope: Scope,
+    personId: string,
+    later: boolean,
+  ): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const id = await this.resolvePersonId(tx, scope, personId);
+      if (!id) return false;
+      await tx.run(
+        "UPDATE people SET review_later_at = ? WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+        [later ? this.now() : null, id, scope.tenantId, scope.ownerId],
+      );
+      return true;
+    });
+  }
+
+  /**
+   * What waits for review, a person at a time: whoever the user is closest to first, and whoever
+   * they put off last.
+   */
   async peopleToReview(
     scope: Scope,
   ): Promise<{ person: PersonSummary; items: ReviewItem[] }[]> {
@@ -3784,8 +3807,21 @@ export class AmbitStore {
         r.relationship.score,
       ]),
     );
+    const putOff = new Map<string, number>();
+    for (const row of await this.db.all<Row>(
+      "SELECT id, review_later_at FROM people WHERE tenant_id = ? AND owner_id = ? AND review_later_at IS NOT NULL",
+      [scope.tenantId, scope.ownerId],
+    )) {
+      const at = Number(row.review_later_at);
+      const items = byPerson.get(String(row.id));
+      if (items?.every((i) => i.createdAt <= at))
+        putOff.set(String(row.id), at);
+    }
     const ids = [...byPerson.keys()].sort(
-      (a, b) => (score.get(b) ?? 0) - (score.get(a) ?? 0) || a.localeCompare(b),
+      (a, b) =>
+        (putOff.get(a) ?? 0) - (putOff.get(b) ?? 0) ||
+        (score.get(b) ?? 0) - (score.get(a) ?? 0) ||
+        a.localeCompare(b),
     );
     const people: PersonSummary[] = [];
     for (let i = 0; i < ids.length; i += 500)
