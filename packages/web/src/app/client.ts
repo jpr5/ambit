@@ -3,6 +3,7 @@
  * fragment (`#token=…`), is kept for this tab only, and is taken out of the address bar at once.
  */
 import type {
+  FactAction,
   MutualContact,
   PersonSummary,
   PersonView,
@@ -62,6 +63,8 @@ export type Summary = {
   meetings: number;
 };
 
+export type ToReview = { person: PersonSummary; items: ReviewItem[] };
+
 export type Merge = {
   id: string;
   kept: { id: string; name: string | null };
@@ -92,7 +95,9 @@ export const api = {
     call("POST", `/pages/${encodeURIComponent(id)}/remove`, {}),
   exportCsv: (ids: string[]) =>
     call<{ csv: string }>("POST", "/export", { ids }),
-  review: () => call<ReviewItem[]>("GET", "/review"),
+  review: () => call<ToReview[]>("GET", "/review"),
+  reviewFacts: (ids: string[], action: FactAction) =>
+    call<{ done: number }>("POST", `/review/${action}`, { ids }),
   fact: (id: string, action: "confirm" | "remove" | "restore") =>
     call<{ ok: true }>(
       "POST",

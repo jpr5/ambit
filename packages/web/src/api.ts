@@ -4,7 +4,12 @@
  * the same browser can neither read the network nor change it.
  */
 import type { Scope } from "@ambit/core";
-import { type AmbitStore, type Closeness, toCsv } from "@ambit/store";
+import {
+  type AmbitStore,
+  type Closeness,
+  type FactAction,
+  toCsv,
+} from "@ambit/store";
 import { Hono } from "hono";
 
 export type ApiOptions = {
@@ -39,7 +44,7 @@ export function createApi({ store, scope, token, hosts }: ApiOptions) {
   api.get("/summary", async (c) => {
     const [stats, review, merges, meetings] = await Promise.all([
       store.stats(scope),
-      store.factsToReview(scope, 500),
+      store.factsToReview(scope, 5000),
       store.listMerges(scope),
       store.upcomingMeetings(scope, { days: 7 }),
     ]);
@@ -118,9 +123,24 @@ export function createApi({ store, scope, token, hosts }: ApiOptions) {
     return c.json({ closeness });
   });
 
-  api.get("/review", async (c) =>
-    c.json(await store.factsToReview(scope, 500)),
-  );
+  api.get("/review", async (c) => c.json(await store.peopleToReview(scope)));
+
+  // Several facts at once: everything found about one person.
+  api.post("/review/:action", async (c) => {
+    const action = c.req.param("action");
+    const { ids } = await c.req.json<{ ids?: unknown }>();
+    if (!["confirm", "remove", "restore", "reopen"].includes(action))
+      return c.json({ error: "No such action" }, 404);
+    if (
+      !Array.isArray(ids) ||
+      ids.length === 0 ||
+      !ids.every((id) => typeof id === "string")
+    )
+      return c.json({ error: "Say which facts" }, 400);
+    return c.json({
+      done: await store.reviewFacts(scope, ids, action as FactAction),
+    });
+  });
 
   for (const action of ["confirm", "remove", "restore"] as const) {
     api.post(`/facts/:id/${action}`, async (c) => {

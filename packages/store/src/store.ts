@@ -57,6 +57,8 @@ import { MIGRATIONS } from "./migrations";
 
 export type StoreOptions = { now?: Clock; random?: RandomBytes };
 
+/** `reopen` undoes a confirmation: the fact waits for review again. */
+export type FactAction = "remove" | "confirm" | "restore" | "reopen";
 export type FactStatus = "confirmed" | "captured" | "suggested" | "removed";
 /** `research` is a web page about the person; the fact's source ref is its address. */
 export type FactSourceKind = "import" | "conversation" | "manual" | "research";
@@ -1276,46 +1278,79 @@ export class AmbitStore {
     });
   }
 
-  private async setFactStatus(
+  private setFactStatus(
     scope: Scope,
     factId: string,
-    action: "remove" | "confirm" | "restore",
+    action: FactAction,
   ): Promise<boolean> {
+    return this.db.transaction((tx) =>
+      this.applyFactStatus(tx, scope, factId, action),
+    );
+  }
+
+  /** The same change to several facts, all or none. Returns how many it applied to. */
+  async reviewFacts(
+    scope: Scope,
+    factIds: readonly string[],
+    action: FactAction,
+  ): Promise<number> {
     return this.db.transaction(async (tx) => {
-      const [fact] = await tx.all<{
-        person_id: string;
-        status: FactStatus;
-        status_before_removal: FactStatus | null;
-      }>(
-        "SELECT person_id, status, status_before_removal FROM facts WHERE id = ? AND tenant_id = ? AND owner_id = ?",
-        [factId, scope.tenantId, scope.ownerId],
-      );
-      if (!fact) return false;
-      if (action === "restore" && fact.status !== "removed") return false;
-      if (action === "remove" && fact.status === "removed") return true;
-      const status: FactStatus =
-        action === "remove"
-          ? "removed"
-          : action === "confirm"
-            ? "confirmed"
-            : (fact.status_before_removal ?? "confirmed");
-      await tx.run(
-        "UPDATE facts SET status = ?, removed_at = ?, status_before_removal = ? WHERE id = ? AND tenant_id = ? AND owner_id = ?",
-        [
-          status,
-          status === "removed" ? this.now() : null,
-          status === "removed" ? fact.status : null,
-          factId,
-          scope.tenantId,
-          scope.ownerId,
-        ],
-      );
-      await this.event(tx, scope, `fact_${status}`, fact.person_id, {
-        factId,
-        ...(action === "restore" ? { restored: true } : {}),
-      });
-      return true;
+      let done = 0;
+      for (const id of new Set(factIds))
+        if (await this.applyFactStatus(tx, scope, id, action)) done++;
+      return done;
     });
+  }
+
+  private async applyFactStatus(
+    tx: SqlDriver,
+    scope: Scope,
+    factId: string,
+    action: FactAction,
+  ): Promise<boolean> {
+    const [fact] = await tx.all<{
+      person_id: string;
+      status: FactStatus;
+      status_before_removal: FactStatus | null;
+      source_kind: FactSourceKind;
+    }>(
+      "SELECT person_id, status, status_before_removal, source_kind FROM facts WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+      [factId, scope.tenantId, scope.ownerId],
+    );
+    if (!fact) return false;
+    if (action === "restore" && fact.status !== "removed") return false;
+    if (action === "remove" && fact.status === "removed") return true;
+    // Only what an AI client saved was ever waiting for review.
+    if (
+      action === "reopen" &&
+      (fact.status !== "confirmed" ||
+        !["conversation", "research"].includes(fact.source_kind))
+    )
+      return false;
+    const status: FactStatus =
+      action === "remove"
+        ? "removed"
+        : action === "confirm"
+          ? "confirmed"
+          : action === "reopen"
+            ? "captured"
+            : (fact.status_before_removal ?? "confirmed");
+    await tx.run(
+      "UPDATE facts SET status = ?, removed_at = ?, status_before_removal = ? WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+      [
+        status,
+        status === "removed" ? this.now() : null,
+        status === "removed" ? fact.status : null,
+        factId,
+        scope.tenantId,
+        scope.ownerId,
+      ],
+    );
+    await this.event(tx, scope, `fact_${status}`, fact.person_id, {
+      factId,
+      ...(action === "restore" ? { restored: true } : {}),
+    });
+    return true;
   }
 
   /** Remove a fact. It stays removed: the same fact is never added again by an import or a capture. */
@@ -3661,6 +3696,34 @@ export class AmbitStore {
       quote: (r.quote as string | null) ?? null,
       asOf: (r.as_of as string | null) ?? null,
       createdAt: Number(r.created_at),
+    }));
+  }
+
+  /** What waits for review, a person at a time, whoever the user is closest to first. */
+  async peopleToReview(
+    scope: Scope,
+  ): Promise<{ person: PersonSummary; items: ReviewItem[] }[]> {
+    const byPerson = new Map<string, ReviewItem[]>();
+    for (const item of await this.factsToReview(scope, 5000)) {
+      const held = byPerson.get(item.personId);
+      if (held) held.push(item);
+      else byPerson.set(item.personId, [item]);
+    }
+    const score = new Map(
+      (await this.everyRelationship(scope, this.now())).map((r) => [
+        r.id,
+        r.relationship.score,
+      ]),
+    );
+    const ids = [...byPerson.keys()].sort(
+      (a, b) => (score.get(b) ?? 0) - (score.get(a) ?? 0) || a.localeCompare(b),
+    );
+    const people: PersonSummary[] = [];
+    for (let i = 0; i < ids.length; i += 500)
+      people.push(...(await this.summaries(scope, ids.slice(i, i + 500))));
+    return people.map((person) => ({
+      person,
+      items: byPerson.get(person.id) ?? [],
     }));
   }
 

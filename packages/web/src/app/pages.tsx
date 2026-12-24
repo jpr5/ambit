@@ -1,9 +1,9 @@
 import { shownName } from "@ambit/core";
-import type { PersonView, ReviewItem } from "@ambit/store";
+import type { FactAction, PersonView } from "@ambit/store";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { api, type Merge } from "./client";
+import { api, type Merge, type ToReview } from "./client";
 
 const day = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { dateStyle: "medium" });
@@ -532,88 +532,167 @@ export function PersonPage({ id }: { id: string }) {
 
 // Review
 
-function ReviewRow({ item }: { item: ReviewItem }) {
-  const refresh = useRefresh();
-  const [removed, setRemoved] = useState(false);
+/** One person's findings, decided together. What was decided stays in place, with Undo. */
+function PersonReview({ person, items }: ToReview) {
+  const client = useQueryClient();
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
+  const [confirmed, setConfirmed] = useState<string[]>([]);
   const act = useMutation({
-    mutationFn: (action: "confirm" | "remove" | "restore") =>
-      api.fact(item.factId, action),
-    onSuccess: async (_r, action) => {
-      if (action === "remove") setRemoved(true);
-      if (action === "restore") setRemoved(false);
-      if (action !== "remove") await refresh();
+    mutationFn: ({ ids, action }: { ids: string[]; action: FactAction }) =>
+      api.reviewFacts(ids, action),
+    onSuccess: (_r, { ids, action }) => {
+      if (action === "confirm") setConfirmed(ids);
+      else if (action === "reopen") setConfirmed([]);
+      else
+        setRemoved((held) => {
+          const next = new Set(held);
+          for (const id of ids)
+            if (action === "remove") next.add(id);
+            else next.delete(id);
+          return next;
+        });
+      // Not the review list itself: nothing may move under the pointer.
+      return client.invalidateQueries({
+        predicate: (q) => q.queryKey[0] !== "review",
+      });
     },
   });
-  const what = `${item.kind.replace("_", " ")}: ${item.value}`;
-  if (removed) {
+  const name = shownName(person.name, person.email)?.name ?? "(no name)";
+  const waiting = items
+    .filter((i) => !removed.has(i.factId))
+    .map((i) => i.factId);
+  const undo = (ids: string[], action: "reopen" | "restore", what: string) => (
+    <button
+      type="button"
+      className={button}
+      aria-label={`Undo ${what}`}
+      disabled={act.isPending}
+      onClick={() => act.mutate({ ids, action })}
+    >
+      Undo
+    </button>
+  );
+  if (confirmed.length > 0 || waiting.length === 0) {
+    const done = confirmed.length > 0;
     return (
       <li className="flex items-center gap-3 px-4 py-3 text-stone-500">
         <span className="flex-1">
-          Removed {what} from {item.personName ?? "(no name)"}.
+          {done
+            ? `Confirmed ${confirmed.length} for ${name}.`
+            : `Removed everything for ${name}.`}
         </span>
-        <button
-          type="button"
-          className={button}
-          onClick={() => act.mutate("restore")}
-        >
-          Undo
-        </button>
+        {done
+          ? undo(confirmed, "reopen", `confirming ${name}`)
+          : undo([...removed], "restore", `removing ${name}`)}
       </li>
     );
   }
   return (
-    <li className="flex items-start gap-3 px-4 py-3">
-      <div className="flex-1">
-        <Link
-          to="/people/$id"
-          params={{ id: item.personId }}
-          className="font-medium hover:underline"
+    <li className="px-4 py-4">
+      <div className="flex items-start gap-3">
+        <div className="flex-1">
+          <Link
+            to="/people/$id"
+            params={{ id: person.id }}
+            className="font-medium hover:underline"
+          >
+            {name}
+          </Link>
+          <p className={quiet}>
+            {[person.headline, person.email].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+        <button
+          type="button"
+          className={button}
+          aria-label={`Confirm all for ${name}`}
+          disabled={act.isPending}
+          onClick={() => act.mutate({ ids: waiting, action: "confirm" })}
         >
-          {item.personName ?? "(no name)"}
-        </Link>
-        <p>
-          <span className="text-stone-500">{kindLabel(item.kind)}: </span>
-          <span className="whitespace-pre-line">{item.value}</span>
-          <Origin asOf={item.asOf} source={item.source} />
-        </p>
-        <p className={quiet}>
-          {item.quote ? `From "${item.quote}", ` : ""}
-          {item.source.kind === "conversation"
-            ? "captured in conversation"
-            : item.source.kind === "research"
-              ? "found on the web"
-              : item.source.kind}{" "}
-          on {day(item.createdAt)}
-        </p>
+          {waiting.length === 1 ? "Confirm" : `Confirm all ${waiting.length}`}
+        </button>
+        {items.length > 1 ? (
+          <button
+            type="button"
+            className={button}
+            aria-label={`Remove all for ${name}`}
+            title="For when this is somebody else. None of it will be saved again."
+            disabled={act.isPending}
+            onClick={() => act.mutate({ ids: waiting, action: "remove" })}
+          >
+            Remove all
+          </button>
+        ) : null}
       </div>
-      <button
-        type="button"
-        className={button}
-        aria-label={`Confirm ${what}`}
-        onClick={() => act.mutate("confirm")}
-      >
-        Confirm
-      </button>
-      <button
-        type="button"
-        className={button}
-        aria-label={`Remove ${what}`}
-        onClick={() => act.mutate("remove")}
-      >
-        ✕
-      </button>
+      <ul aria-label={`Found for ${name}`} className="mt-2 space-y-2">
+        {items.map((item) => {
+          const what = `${item.kind.replace("_", " ")}: ${item.value}`;
+          if (removed.has(item.factId))
+            return (
+              <li
+                key={item.factId}
+                className="flex items-start gap-3 text-stone-400"
+              >
+                <s className="flex-1">
+                  {kindLabel(item.kind)}: {item.value}
+                </s>
+                {undo([item.factId], "restore", `removing ${what}`)}
+              </li>
+            );
+          return (
+            <li key={item.factId} className="flex items-start gap-3">
+              <div className="flex-1">
+                <p>
+                  <span className="text-stone-500">
+                    {kindLabel(item.kind)}:{" "}
+                  </span>
+                  <span className="whitespace-pre-line">{item.value}</span>
+                  <Origin asOf={item.asOf} source={item.source} />
+                </p>
+                {item.quote ? (
+                  <p className={quiet}>From "{item.quote}"</p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className={button}
+                aria-label={`Remove ${what}`}
+                disabled={act.isPending}
+                onClick={() =>
+                  act.mutate({ ids: [item.factId], action: "remove" })
+                }
+              >
+                ✕
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {act.error ? (
+        <p role="alert" className="mt-2 text-sm text-red-700">
+          {act.error.message}
+        </p>
+      ) : null}
     </li>
   );
 }
 
 export function ReviewPage() {
-  const review = useQuery({ queryKey: ["review"], queryFn: api.review });
+  // Read once a visit: coming back from a source's page must not move the list.
+  const review = useQuery({
+    queryKey: ["review"],
+    queryFn: api.review,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
+  });
   return (
     <>
       <Heading>To review</Heading>
       <p className={`${quiet} mb-6`}>
-        What your AI client saved from conversations and the web. Confirm what's
-        right; remove what isn't, and it won't be saved again.
+        What your AI client saved from conversations and the web, whoever you're
+        closest to first. Take out what's wrong with ✕, then confirm the rest.
+        What you remove won't be saved again.
       </p>
       {!review.data ? (
         <Loading error={review.error} what="what to review" />
@@ -624,8 +703,8 @@ export function ReviewPage() {
           aria-label="To review"
           className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-white"
         >
-          {review.data.map((item) => (
-            <ReviewRow key={item.factId} item={item} />
+          {review.data.map((r) => (
+            <PersonReview key={r.person.id} {...r} />
           ))}
         </ul>
       )}

@@ -25,6 +25,7 @@ export {
   AmbitStore,
   type Closeness,
   type Connection,
+  type FactAction,
   type FactSourceKind,
   type FactStatus,
   type Found,

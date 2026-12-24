@@ -103,7 +103,10 @@ describe("what the page does", () => {
     if (added.status !== "added") throw new Error(added.status);
     expect((await call("GET", "/summary")).json).toMatchObject({ toReview: 1 });
     expect((await call("GET", "/review")).json).toMatchObject([
-      { personName: "Ada Park", quote: "Ada only drinks tea" },
+      {
+        person: { name: "Ada Park" },
+        items: [{ quote: "Ada only drinks tea" }],
+      },
     ]);
 
     expect(
@@ -118,6 +121,49 @@ describe("what the page does", () => {
     ).toBe(200);
     expect((await call("GET", "/summary")).json).toMatchObject({ toReview: 0 });
     expect((await call("POST", "/facts/nothing/confirm", {})).status).toBe(404);
+  });
+
+  test("everything found about one person is confirmed or removed together, and undone", async () => {
+    const ids: string[] = [];
+    const [ada] = await store.searchPeople(scope, "Ada Park");
+    for (const value of ["Lisbon", "Porto"]) {
+      const added = await store.addFact(scope, ada?.id ?? "", {
+        kind: "location",
+        value,
+        status: "captured",
+        sourceKind: "research",
+        sourceRef: "https://www.example.org/ada",
+      });
+      if (added.status !== "added") throw new Error(added.status);
+      ids.push(added.factId);
+    }
+    const waiting = async () =>
+      ((await call("GET", "/summary")).json as { toReview: number }).toReview;
+    for (const [action, undo] of [
+      ["confirm", "reopen"],
+      ["remove", "restore"],
+    ]) {
+      expect((await call("POST", `/review/${action}`, { ids })).json).toEqual({
+        done: 2,
+      });
+      expect(await waiting()).toBe(0);
+      expect((await call("POST", `/review/${undo}`, { ids })).json).toEqual({
+        done: 2,
+      });
+      expect(await waiting()).toBe(2);
+    }
+    expect((await call("POST", "/review/confirm", { ids: [] })).status).toBe(
+      400,
+    );
+    expect((await call("POST", "/review/shred", { ids })).status).toBe(404);
+    // An imported detail was never up for review, so it cannot be put back there.
+    const [sam] = await store.searchPeople(scope, "Sam Rivera");
+    const imported = (await store.getPerson(scope, sam?.id ?? ""))?.facts.find(
+      (f) => f.source.kind === "import",
+    );
+    expect(
+      (await call("POST", "/review/reopen", { ids: [imported?.id] })).json,
+    ).toEqual({ done: 0 });
   });
 
   test("tags and closeness", async () => {

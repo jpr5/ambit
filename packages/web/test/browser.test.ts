@@ -172,32 +172,70 @@ describe.skipIf(!haveBrowser && !process.env.CI)(
       expect(again.status).toBe("removed_before");
     });
 
-    test("on the review list: remove, undo, then confirm", async () => {
+    test("the review list takes a person at a time: leave one out, confirm the rest, undo", async () => {
       const [sam] = await store.searchPeople(scope, "Sam Rivera");
-      await store.addFact(scope, sam?.id ?? "", {
-        kind: "location",
-        value: "Moving to Lisbon",
-        status: "captured",
-        sourceKind: "conversation",
-        quote: "Sam is moving to Lisbon in March",
-      });
+      const [ada] = await store.searchPeople(scope, "Ada Park");
+      const found = async (id: string | undefined, value: string) =>
+        store.addFact(scope, id ?? "", {
+          kind: "location",
+          value,
+          status: "captured",
+          sourceKind: "conversation",
+          quote: `Someone said ${value}`,
+        });
+      await found(sam?.id, "Moving to Lisbon");
+      await found(sam?.id, "Moving to Porto");
+      await found(ada?.id, "Based in Oslo");
+      const status = async (id: string | undefined) =>
+        Object.fromEntries(
+          ((await store.getPerson(scope, id ?? ""))?.facts ?? [])
+            .filter(
+              (f) => f.source.kind === "conversation" && f.kind === "location",
+            )
+            .map((f) => [f.value, f.status]),
+        );
       await page.goto(`${view.url.split("#")[0]}review`);
-      const remove = page.getByRole("button", {
-        name: "Remove location: Moving to Lisbon",
-      });
-      await remove.waitFor();
-      await page.getByText('From "Sam is moving to Lisbon in March"').waitFor();
+      await page.getByRole("link", { name: "To review (3)" }).waitFor();
+      await page.getByText('From "Someone said Moving to Lisbon"').waitFor();
       await shot("review");
+
+      const remove = page.getByRole("button", {
+        name: "Remove location: Moving to Porto",
+      });
       await remove.click();
-      await page.getByRole("button", { name: "Undo" }).click();
       await page
-        .getByRole("button", { name: "Confirm location: Moving to Lisbon" })
+        .getByRole("button", {
+          name: "Undo removing location: Moving to Porto",
+        })
         .click();
+      await remove.click();
+      await page
+        .getByRole("button", { name: "Confirm all for Sam Rivera" })
+        .click();
+      await page.getByText("Confirmed 1 for Sam Rivera.").waitFor();
+      await page.getByRole("link", { name: "To review (1)" }).waitFor();
+      expect(await status(sam?.id)).toEqual({
+        "Moving to Lisbon": "confirmed",
+      });
+      await shot("review-done");
+
+      await page
+        .getByRole("button", { name: "Undo confirming Sam Rivera" })
+        .click();
+      await page
+        .getByRole("button", { name: "Confirm all for Sam Rivera" })
+        .click();
+      await page.getByText("Confirmed 1 for Sam Rivera.").waitFor();
+      await page
+        .getByRole("button", { name: "Confirm all for Ada Park" })
+        .click();
+      await page.getByText("Confirmed 1 for Ada Park.").waitFor();
+      expect(await status(ada?.id)).toEqual({ "Based in Oslo": "confirmed" });
+
+      // Leaving and coming back shows only what is still waiting.
+      await page.getByRole("link", { name: /^People/ }).click();
+      await page.getByRole("link", { name: "To review", exact: true }).click();
       await page.getByText("Nothing to review.").waitFor();
-      const facts = (await store.getPerson(scope, sam?.id ?? ""))?.facts ?? [];
-      expect(facts.find((f) => f.value === "Moving to Lisbon")?.status).toBe(
-        "confirmed",
-      );
     });
 
     test("tags are added and taken off on the person's page", async () => {
