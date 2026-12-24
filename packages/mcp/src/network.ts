@@ -499,7 +499,7 @@ export const NETWORK_TOOLS: Tool[] = [
           { personId: person.id, pagesKept: kept, ...counts },
         );
       const parts = [
-        `Saved ${counts.added} for ${person.name ?? "them"}, held as captured until the user confirms.`,
+        `Saved ${counts.added} for ${person.name ?? "them"}, held as captured until the user confirms, on the review page (open_in_browser).`,
         ...(counts.exists > 0 ? [`${counts.exists} already known.`] : []),
         ...(counts.removed_before > 0
           ? [
@@ -749,7 +749,7 @@ Stop at five searches and pages for one person. Prefer their own words and their
 
 After each batch say how many are left. If I am here, ask before going past 30 people, since this uses up my Claude usage. If this is a scheduled run, do one batch of 10 and stop.
 
-Finish with what is worth knowing: moves, new jobs, news. Remind me that what you saved waits in Ambit for me to confirm.`,
+Finish with what is worth knowing: moves, new jobs, news. Remind me that what you saved waits in Ambit for me to confirm, and offer to open my review page (open_in_browser).`,
   },
   {
     name: "prepare_for_meeting",

@@ -32,7 +32,7 @@ lives in one SQLite file you own.
 - **Keep research**: when your AI client looks someone up, what it finds stays on their page with the
   web page and date it came from, for you to confirm. Fill in everyone you met lately, or everyone
   you emailed this year, a batch at a time, and refresh them on a schedule.
-- **Review** what was captured in your browser with `ambit open`: browse people, confirm or remove
+- **Review** what was captured in your browser, by asking your AI client or with `ambit open`: browse people, confirm or remove
   what was captured a person at a time (with Undo), tag people, and split a wrong merge. The page is
   served on this computer only, behind a one-time link.
 - **Ask** from the command line, or from Claude and other MCP clients.

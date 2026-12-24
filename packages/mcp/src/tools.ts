@@ -247,7 +247,7 @@ async function capture(
   switch (result.status) {
     case "added":
       return plain(
-        `Saved for ${who}: ${kind.replace("_", " ")} "${value}". It is held as captured until the user confirms it, and they can remove it from their review list.`,
+        `Saved for ${who}: ${kind.replace("_", " ")} "${value}". It is held as captured until the user confirms it, on the review page (open_in_browser).`,
         { saved: true, factId: result.factId, personId: person.id },
       );
     case "exists":
@@ -544,7 +544,7 @@ export const TOOLS: Tool[] = [
     name: "facts_to_review",
     title: "Captured facts to review",
     description:
-      "What was captured from conversations and the web and is waiting for the user to confirm or remove, newest first, with who it is about and the words or page it came from.",
+      "What was captured from conversations and the web and is waiting for the user to confirm or remove, newest first, with who it is about and the words or page it came from. Only the user confirms: when they want to go through it, open their review page with open_in_browser.",
     inputSchema: z.strictObject({
       limit: z
         .number()
@@ -567,6 +567,46 @@ export const TOOLS: Tool[] = [
           )
           .join("\n"),
         { items },
+      );
+    },
+  },
+  {
+    name: "open_in_browser",
+    title: "Open Ambit in the browser",
+    description:
+      "Open Ambit's own page in the browser on the user's computer. Use it when they ask to see, open or go through something in Ambit: review is where they confirm or remove what was captured, a person at a time; person is one person's page (give person_id); people is everyone, with search and export; meetings; merges, where a wrong merge is split. The page works until their AI client quits.",
+    inputSchema: z.strictObject({
+      page: z
+        .enum(["review", "people", "person", "meetings", "merges"])
+        .describe("Which page to open."),
+      person_id: z
+        .string()
+        .optional()
+        .describe("For person: the id from search_people."),
+    }),
+    annotations: { title: "Open Ambit in the browser", ...READ_ONLY },
+    async call(args, { store, scope, openView }) {
+      if (!openView)
+        throw new ToolInputError("Ambit is not running on the user's computer");
+      let path = args.page === "people" ? "/" : `/${String(args.page)}`;
+      if (args.page === "person") {
+        const id = text(args.person_id, "person_id", true);
+        const person = await store.getPerson(scope, id);
+        if (!person) throw new ToolInputError(`No person with id ${id}`);
+        path = `/people/${encodeURIComponent(person.id)}`;
+      }
+      const { opened, url } = await openView(path);
+      const waiting =
+        args.page === "review" ? await store.peopleToReview(scope) : null;
+      const count = waiting
+        ? ` Waiting there: ${waiting.reduce((n, p) => n + p.items.length, 0)}, about ${waiting.length === 1 ? "1 person" : `${waiting.length} people`}.`
+        : "";
+      return plain(
+        (opened
+          ? "Opened in the browser on the user's computer."
+          : `No browser opened. Give the user this link, which works only on their own computer: ${url}`) +
+          count,
+        { opened },
       );
     },
   },

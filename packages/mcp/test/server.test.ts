@@ -96,6 +96,7 @@ describe("the tools", () => {
       "possible_duplicates",
       "people_tagged",
       "facts_to_review",
+      "open_in_browser",
       "upcoming_meetings",
       "meeting_brief",
       "people_in_place",

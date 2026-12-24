@@ -11,6 +11,8 @@ export type LocalView = {
   /** Open this: it carries the launch's token in its fragment, which never leaves the browser. */
   url: string;
   port: number;
+  /** The same for one of its pages, such as "/review". */
+  link(path: string): string;
   stop(): Promise<void>;
 };
 
@@ -49,9 +51,12 @@ export function startLocalView(options: {
     fetch: () => new Response("Not found", { status: 404 }),
   });
   const port = server.port ?? 0;
+  const link = (path: string) =>
+    `http://127.0.0.1:${port}${path}#token=${token}`;
   hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   return {
-    url: `http://127.0.0.1:${port}/#token=${token}`,
+    url: link("/"),
+    link,
     port,
     stop: async () => {
       await server.stop(true);

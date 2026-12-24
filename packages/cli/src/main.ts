@@ -22,7 +22,7 @@ import {
   readPage,
 } from "@ambit/connectors";
 import { UnrecognizedContactFileError } from "@ambit/importers";
-import { startLocalView } from "@ambit/web";
+import { type LocalView, startLocalView } from "@ambit/web";
 import { type Scope, shownName } from "@ambit/core";
 import {
   briefText,
@@ -242,12 +242,15 @@ function openBrowser(url: string, provider = "Google") {
   process.stderr.write(
     `Opening ${provider} sign-in in your browser. If it does not open, visit:\n${url}\n`,
   );
-  openUrl(url);
+  void openUrl(url);
 }
 
-/** Open an address in the person's browser. AMBIT_BROWSER=none only prints it (tests, servers). */
-function openUrl(url: string) {
-  if (process.env.AMBIT_BROWSER === "none") return;
+/**
+ * Open an address in the person's browser, and say whether one took it. AMBIT_BROWSER=none only
+ * prints it (tests, servers).
+ */
+async function openUrl(url: string): Promise<boolean> {
+  if (process.env.AMBIT_BROWSER === "none") return false;
   const command =
     process.platform === "darwin"
       ? ["open", url]
@@ -255,9 +258,16 @@ function openUrl(url: string) {
         ? ["rundll32", "url.dll,FileProtocolHandler", url]
         : ["xdg-open", url];
   try {
-    Bun.spawn(command, { stdout: "ignore", stderr: "ignore" });
+    const opener = Bun.spawn(command, {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    // Some openers stay for as long as the browser does: running after a moment counts as opened.
+    const code = await Promise.race([opener.exited, Bun.sleep(3_000)]);
+    return code === undefined || code === 0;
   } catch {
-    // The address is printed above.
+    return false;
   }
 }
 
@@ -1076,7 +1086,7 @@ export async function run(
         print(
           "This link works only on this computer, until you stop Ambit with Ctrl-C.",
         );
-        if (!values["no-browser"]) openUrl(view.url);
+        if (!values["no-browser"]) void openUrl(view.url);
         await new Promise<void>((resolve) => {
           process.once("SIGINT", resolve);
           process.once("SIGTERM", resolve);
@@ -1106,11 +1116,19 @@ export async function run(
           setTimeout(tick, 5_000);
           timer = setInterval(tick, 30 * 60_000);
         }
+        // One view for as long as the client runs, started when it is first asked for.
+        let view: LocalView | undefined;
+        const openView = async (path: string) => {
+          view ??= startLocalView({ store, scope });
+          const url = view.link(path);
+          return { opened: await openUrl(url), url };
+        };
         await serveStdio(
-          { store, scope, readContactFile, readPage },
+          { store, scope, readContactFile, readPage, openView },
           { name: "ambit", version: pkg.version },
         );
         if (timer) clearInterval(timer);
+        await view?.stop();
         return 0;
       }
       default:

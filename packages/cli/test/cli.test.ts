@@ -224,6 +224,76 @@ describe("ambit", () => {
     expect(refused.stderr).toContain("not a contact export Ambit can read");
   });
 
+  test("an AI client opens the review page, served while the client runs", async () => {
+    const db = freshDb();
+    await ambit(db, "import", `${FIXTURES}vcard/apple-3.0.vcf`);
+    const proc = Bun.spawn(["bun", MAIN, "--db", db, "mcp"], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, AMBIT_BROWSER: "none" },
+    });
+    const send = (message: object) =>
+      proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    const reader = proc.stdout.getReader();
+    let buffer = "";
+    const answer = async (id: number) => {
+      for (;;) {
+        const lines = buffer.split("\n");
+        const line = lines.find((l) => l.includes(`"id":${id}`));
+        if (line && lines.at(-1) !== line)
+          return JSON.parse(line).result.content[0].text as string;
+        const { value, done } = await reader.read();
+        if (done) throw new Error("ambit mcp stopped");
+        buffer += new TextDecoder().decode(value);
+      }
+    };
+    const call = (id: number, name: string, args: object) => {
+      send({ id, method: "tools/call", params: { name, arguments: args } });
+      return answer(id);
+    };
+    send({
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      },
+    });
+    send({ method: "notifications/initialized" });
+    await call(2, "remember_fact", {
+      name: "Sam Rivera",
+      kind: "preference",
+      value: "Takes coffee black",
+    });
+    const said = await call(3, "open_in_browser", { page: "review" });
+    expect(said).toContain("Waiting there: 1, about 1 person.");
+    const link = new URL(said.match(/http:\S+/)?.[0] ?? "");
+    expect(link.hostname).toBe("127.0.0.1");
+    expect(link.pathname).toBe("/review");
+    expect((await fetch(link)).headers.get("content-type")).toContain("html");
+    const token = new URLSearchParams(link.hash.slice(1)).get("token") ?? "";
+    const review = await fetch(new URL("/api/review", link), {
+      headers: { "x-ambit-token": token },
+    });
+    expect(await review.json()).toMatchObject([
+      {
+        person: { name: "Sam Rivera" },
+        items: [{ value: "Takes coffee black" }],
+      },
+    ]);
+    // The same view again, at another page; a person needs an id that exists.
+    const again = await call(4, "open_in_browser", { page: "people" });
+    expect(again).toContain(`${link.origin}/#token=${token}`);
+    expect(
+      await call(5, "open_in_browser", { page: "person", person_id: "nobody" }),
+    ).toContain("No person with id nobody");
+    await proc.stdin.end();
+    expect(await proc.exited).toBe(0);
+    await expect(fetch(link)).rejects.toThrow();
+  }, 30_000);
+
   test("ambit mcp speaks MCP over stdio to a client", async () => {
     const db = freshDb();
     await ambit(db, "import", `${FIXTURES}vcard/apple-3.0.vcf`);

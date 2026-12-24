@@ -12,6 +12,11 @@ export type ToolContext = {
   readContactFile?: (path: string) => Promise<{ label: string; text: string }>;
   /** Reads one public web page, where Ambit may go on the web. */
   readPage?: (url: string) => Promise<WebPage>;
+  /**
+   * Opens a page of the local view in the user's browser, where Ambit runs on their own computer.
+   * Says whether a browser took it, and the link if not.
+   */
+  openView?: (path: string) => Promise<{ opened: boolean; url: string }>;
 };
 
 export type WebPage = {
