@@ -31,6 +31,8 @@ export {
   type ImportReport,
   type InteractionReport,
   type Introduction,
+  type LookupGroup,
+  type LookupQueue,
   type MeetingBrief,
   type MutualContact,
   type PersonLink,

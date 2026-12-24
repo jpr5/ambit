@@ -262,4 +262,20 @@ CREATE INDEX person_links_by_b ON person_links (person_b);
 ALTER TABLE facts ADD COLUMN as_of TEXT;
 `,
   },
+  {
+    version: 6,
+    name: "when each person was looked up",
+    sql: `
+CREATE TABLE lookups (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people (id),
+  origin_person_id TEXT NOT NULL REFERENCES people (id),
+  at BIGINT NOT NULL,
+  findings BIGINT NOT NULL
+);
+CREATE INDEX lookups_by_person ON lookups (person_id, at);
+`,
+  },
 ];

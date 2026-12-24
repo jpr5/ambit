@@ -4,7 +4,12 @@
  * finds out about people on the web, with its page and date.
  */
 import { type FactKind, nameKey } from "@ambit/core";
-import type { GuestMatch, MutualContact } from "@ambit/store";
+import type {
+  GuestMatch,
+  LookupGroup,
+  LookupQueue,
+  MutualContact,
+} from "@ambit/store";
 import { z } from "zod";
 import {
   ADDS,
@@ -15,6 +20,7 @@ import {
   plain,
   READ_ONLY,
   summaryLine,
+  nameText,
   type Tool,
   ToolInputError,
 } from "./shared";
@@ -46,6 +52,37 @@ const atMost = (fallback: number) =>
     .max(100)
     .optional()
     .describe(`At most this many. Default ${fallback}.`);
+
+const months = (what: string) =>
+  z.number().int().min(1).max(60).optional().describe(what);
+
+/** Who is looked up when nobody says who. */
+export const DEFAULT_LOOKUP: LookupGroup = { metMonths: 3, meetingMonths: 3 };
+
+/** A queue of people to look up, with what helps tell them from a namesake. */
+export function lookupText(q: LookupQueue): string {
+  const left =
+    q.leftOut > 0
+      ? ` ${q.leftOut} more have no full name to look up, or are marked never to suggest.`
+      : "";
+  return [
+    `${q.inGroup} people in this group: ${q.current} up to date, ${q.due} to look up.${left}`,
+    ...q.next.map((p) =>
+      [
+        `${nameText(p.name, p.email)}${p.headline ? ` · ${p.headline}` : ""}${p.email ? ` · ${p.email}` : ""} [id ${p.id}]`,
+        ...(p.linkedin ? [`  LinkedIn: ${p.linkedin}`] : []),
+        ...(p.nextMeeting ? [`  Next meeting ${day(p.nextMeeting)}`] : []),
+        p.lastLookedUp
+          ? `  Last looked up ${day(p.lastLookedUp)}${p.found.length > 0 ? ". Found then:" : ""}`
+          : "  Never looked up",
+        ...p.found.map(
+          (f) =>
+            `    ${f.kind.replace("_", " ")}: ${f.value}${f.asOf ? ` (${f.asOf})` : ""}`,
+        ),
+      ].join("\n"),
+    ),
+  ].join("\n");
+}
 
 const contact = (p: {
   score: number;
@@ -281,10 +318,73 @@ export const NETWORK_TOOLS: Tool[] = [
     },
   },
   {
+    name: "people_to_look_up",
+    title: "Who to look up next",
+    description:
+      "The next people in a group to look up on the web, so the user's network has where they are, what they do now and what is new: who they met or will meet, who they wrote to, a company, a tag, or everyone. Give any mix; with none, it is people met in the last 3 months or being met in the next 3. Someone looked up within older_than_days is left out, so asking again after saving carries on where you stopped, and asking months later refreshes. Whoever the user meets soonest comes first, then their closest. Look each person up, then call save_research for each, with an empty list when you found nothing certain.",
+    inputSchema: z.strictObject({
+      met_in_last_months: months(
+        "People they had a meeting with this recently.",
+      ),
+      meeting_in_next_months: months(
+        "People they have a meeting with coming up.",
+      ),
+      emailed_in_last_months: months(
+        "People they exchanged mail with this recently.",
+      ),
+      company: z.string().optional().describe("People at this company."),
+      tag: z.string().optional().describe("People with this tag."),
+      everyone: z.boolean().optional().describe("The whole network."),
+      include_colleagues: z
+        .boolean()
+        .optional()
+        .describe("Also people at the user's own company. Default false."),
+      older_than_days: z
+        .number()
+        .int()
+        .min(1)
+        .max(3650)
+        .optional()
+        .describe(
+          "Leave out anyone looked up more recently than this. Default 90.",
+        ),
+      limit: atMost(10),
+    }),
+    annotations: { title: "Who to look up next", ...READ_ONLY },
+    async call(args, { store, scope }) {
+      const group: LookupGroup = {
+        ...(args.met_in_last_months !== undefined
+          ? { metMonths: Number(args.met_in_last_months) }
+          : {}),
+        ...(args.meeting_in_next_months !== undefined
+          ? { meetingMonths: Number(args.meeting_in_next_months) }
+          : {}),
+        ...(args.emailed_in_last_months !== undefined
+          ? { emailedMonths: Number(args.emailed_in_last_months) }
+          : {}),
+        ...(typeof args.company === "string" ? { company: args.company } : {}),
+        ...(typeof args.tag === "string" ? { tag: args.tag } : {}),
+        ...(args.everyone === true ? { everyone: true } : {}),
+      };
+      const queue = await store.lookupQueue(
+        scope,
+        Object.keys(group).length > 0 ? group : DEFAULT_LOOKUP,
+        {
+          limit: limit(args.limit, 10),
+          colleagues: args.include_colleagues === true,
+          ...(args.older_than_days !== undefined
+            ? { staleDays: Number(args.older_than_days) }
+            : {}),
+        },
+      );
+      return plain(lookupText(queue), queue);
+    },
+  },
+  {
     name: "save_research",
     title: "Save what a page says about a person",
     description:
-      "Keep what you found on the web about someone in the user's network, each with the page it came from: news (a launch, a talk, an article), affiliation (a company they founded, invested in or are on the board of), location, or role_change. Save only what the page itself says, one short sentence each, and only when you are sure the page is about this person and not a namesake: their employer, face or history must match. Leave out health, religion, politics, family and other private matters. It is held as captured until the user confirms it.",
+      "Keep what you found on the web about someone in the user's network, each with the page it came from: news (a launch, a talk, an article), affiliation (a company they founded, invested in or are on the board of), location (their city, never an address), or role_change. Call it once per person looked up, with an empty list when you found nothing certain: that is how Ambit knows not to ask for them again soon. Save only what the page itself says, one short sentence each, and only when you are sure the page is about this person and not a namesake: their employer, face or history must match. Leave out health, religion, politics, family and other private matters. It is held as captured until the user confirms it.",
     inputSchema: z.strictObject({
       ...PERSON_INPUT,
       findings: z
@@ -305,7 +405,6 @@ export const NETWORK_TOOLS: Tool[] = [
               ),
           }),
         )
-        .min(1)
         .max(30),
     }),
     annotations: { title: "Save what a page says about a person", ...ADDS },
@@ -332,6 +431,16 @@ export const NETWORK_TOOLS: Tool[] = [
         });
         counts[result.status]++;
       }
+      await ctx.store.markLookedUp(
+        ctx.scope,
+        person.id,
+        counts.added + counts.exists,
+      );
+      if (findings.length === 0)
+        return plain(
+          `Noted: ${person.name ?? "they"} looked up, nothing certain found.`,
+          { personId: person.id, ...counts },
+        );
       const parts = [
         `Saved ${counts.added} for ${person.name ?? "them"}, held as captured until the user confirms.`,
         ...(counts.exists > 0 ? [`${counts.exists} already known.`] : []),
@@ -454,6 +563,24 @@ export const NETWORK_PROMPTS: readonly {
   text: string;
 }[] = [
   {
+    name: "enrich_my_network",
+    title: "Look up the people in my network",
+    description:
+      "Fill in where the user's contacts are, what they do now and what is new, from the web, a batch at a time; run it again later to refresh.",
+    text: `Look up people in my network, so Ambit knows where they are, what they do now and what is new.
+
+Who: if I said who (people I met in the last 3 months, everyone I emailed in the last year, a company, a tag), use that. Otherwise use people I met in the last 3 months or am meeting in the next 3.
+
+1. Call people_to_look_up for that group, 10 at a time.
+2. For each person, search the web by name and employer. Never put their email address or phone number in a search. Use pages anyone can read without signing in: their company's team page, their own site, news, talks, press releases. Do not open or copy LinkedIn pages.
+3. Be sure it is them: their employer, history or face must match what Ambit has. If you cannot tell them from a namesake, treat it as nothing found.
+4. Save with save_research, once per person: the city they are in, their current role if it changed, companies they founded, invested in or are on the board of, and up to three things from the last year. Each needs its page, and its date when the page gives one. Only their public, professional life: no home address, health, family, religion, politics, age or money. If you found nothing certain, save an empty list.
+5. If someone was looked up before, check what was found then and save only what changed.
+6. When a page shows that two people in my network know each other, use link_people.
+7. After each batch say how many are left. If I am here, ask before going past 30 people, since this uses up my Claude usage. If this is a scheduled run, do one batch of 10 and stop.
+8. Finish with what is worth knowing: moves, new jobs, news. Remind me that what you saved waits in Ambit for me to confirm.`,
+  },
+  {
     name: "prepare_for_meeting",
     title: "Prepare me for my next meeting",
     description:
@@ -461,7 +588,7 @@ export const NETWORK_PROMPTS: readonly {
     text: `Prepare me for my next meeting.
 
 1. Call meeting_brief. If I named a meeting, find it with upcoming_meetings first.
-2. For each person who is not a colleague, search the web for what they have done lately and which companies they are tied to. Make sure each page is about this person and not a namesake. Skip anyone researched in the last month.
+2. For each person who is not a colleague, search the web for what they have done lately and which companies they are tied to. Make sure each page is about this person and not a namesake. Skip anyone looked up in the last month.
 3. Save what you find with save_research, each with its page and date. When a page shows two people in my network know each other, use link_people.
 4. Call mutual_contacts for the people I know least.
 5. Tell me, for each person: who they are, how I know them and when we last spoke, what is new with a link, who we both know, and one good question to open with. Say what you could not find. Do not guess.`,

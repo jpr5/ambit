@@ -78,14 +78,6 @@ function origin(fact: PersonView["facts"][number]): string {
   return parts.length > 0 ? ` [${parts.join(", ")}]` : "";
 }
 
-/** When someone was last looked up on the web, or null. */
-function lastResearched(p: PersonView): number | null {
-  const times = p.facts
-    .filter((f) => f.source.kind === "research")
-    .map((f) => f.createdAt);
-  return times.length > 0 ? Math.max(...times) : null;
-}
-
 export function personText(p: PersonView): string {
   const lines = [`${nameText(p.name, firstEmail(p))} [id ${p.id}]`];
   for (const role of p.roles)
@@ -186,7 +178,7 @@ function attendeeText(a: BriefAttendee): string {
     );
   }
   if (!p.colleague) {
-    const looked = lastResearched(p);
+    const looked = p.lastLookedUp;
     lines.push(
       looked === null
         ? "  Never looked up on the web."

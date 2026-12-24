@@ -252,7 +252,7 @@ export async function syncMicrosoft(
   let link: string | undefined = `${graph}/me/calendarView`;
   let params: Record<string, string> | undefined = {
     startDateTime: new Date(since).toISOString(),
-    endDateTime: new Date(now + (options.aheadDays ?? 14) * DAY).toISOString(),
+    endDateTime: new Date(now + (options.aheadDays ?? 92) * DAY).toISOString(),
     $select: EVENT_FIELDS,
     $top: "100",
   };

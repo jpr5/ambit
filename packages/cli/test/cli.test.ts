@@ -72,6 +72,11 @@ describe("ambit", () => {
       "Nothing on record",
     );
 
+    expect((await ambit(db, "lookups", "--everyone")).stdout).toStartWith(
+      "3 people in this group: 0 up to date, 3 to look up.",
+    );
+    expect((await ambit(db, "lookups", "--met", "soon")).code).toBe(2);
+
     const list = join(tempDir(), "guests.txt");
     await Bun.write(list, "Ada Park\nSomeone Else, Elsewhere\n");
     expect((await ambit(db, "guests", list)).stdout).toContain(

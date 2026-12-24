@@ -25,7 +25,9 @@ import { startLocalView } from "@ambit/web";
 import { type Scope, shownName } from "@ambit/core";
 import {
   briefText,
+  DEFAULT_LOOKUP,
   describeReason,
+  lookupText,
   mutualLine,
   parseGuests,
   personText,
@@ -66,6 +68,10 @@ Commands:
   mutual <person>              Who else you know that knows someone, and how Ambit can tell.
   intro <company or person>    Who you know there, and who could introduce you.
   guests <file>                Who you know on a guest list: one person a line, "Name, company".
+  lookups [--met N] [--ahead N] [--emailed N] [--at COMPANY] [--tag TAG] [--everyone]
+                               Who your AI client would look up on the web next, and how many are
+                               left: people met in the last N months, meeting in the next N, and
+                               so on. --stale DAYS sets when to look again (90).
   link <id> <id> <how>         Two people know each other. unlink <link-id> takes it back.
   merges                       Merges in place, newest first, with why each happened.
   rematch                      Match people again with today's rules, after upgrading Ambit.
@@ -117,7 +123,7 @@ Commands:
 Options:
   --db <path>     The database file. Default: AMBIT_DB, or your system's app data folder.
   --json          Machine-readable output for people, person, at, in, find, mutual, intro, guests,
-                  merges, top, reconnect, facts, meetings and brief.
+                  lookups, merges, top, reconnect, facts, meetings and brief.
   -h, --help      This help.
   -v, --version   The version.
 `;
@@ -326,6 +332,12 @@ export async function run(
       format: { type: "string" },
       out: { type: "string" },
       tag: { type: "string" },
+      met: { type: "string" },
+      ahead: { type: "string" },
+      emailed: { type: "string" },
+      at: { type: "string" },
+      stale: { type: "string" },
+      everyone: { type: "boolean", default: false },
       "client-file": { type: "string" },
       "client-id": { type: "string" },
       account: { type: "string" },
@@ -541,6 +553,37 @@ export async function run(
               `${String(t.score).padStart(3)}  ${summaryLine(t.person)}\n     to ${nameText(t.to.name, t.to.email)}: ${t.why}`,
             );
         }
+        return 0;
+      }
+      case "lookups": {
+        const whole = (name: "met" | "ahead" | "emailed" | "stale") => {
+          const value = values[name];
+          if (value === undefined) return undefined;
+          const n = Number(value);
+          if (!Number.isInteger(n) || n < 1)
+            throw new UsageError(`--${name} is a whole number, 1 or more.`);
+          return n;
+        };
+        const [met, ahead, emailed, stale] = [
+          whole("met"),
+          whole("ahead"),
+          whole("emailed"),
+          whole("stale"),
+        ];
+        const group = {
+          ...(met ? { metMonths: met } : {}),
+          ...(ahead ? { meetingMonths: ahead } : {}),
+          ...(emailed ? { emailedMonths: emailed } : {}),
+          ...(values.at ? { company: values.at } : {}),
+          ...(values.tag ? { tag: values.tag } : {}),
+          ...(values.everyone ? { everyone: true } : {}),
+        };
+        const queue = await store.lookupQueue(
+          scope,
+          Object.keys(group).length > 0 ? group : DEFAULT_LOOKUP,
+          stale ? { staleDays: stale } : {},
+        );
+        print(values.json ? JSON.stringify(queue, null, 2) : lookupText(queue));
         return 0;
       }
       case "guests": {

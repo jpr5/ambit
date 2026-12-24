@@ -460,6 +460,11 @@ export function PersonPage({ id }: { id: string }) {
       </Card>
       <Card title="What you know">
         <Facts person={p} />
+        {p.lastLookedUp ? (
+          <p className={`${quiet} mt-3`}>
+            Last looked up on the web {day(p.lastLookedUp)}.
+          </p>
+        ) : null}
       </Card>
       <Card title="Who else knows them">
         <Mutual id={p.id} />

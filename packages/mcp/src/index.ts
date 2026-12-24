@@ -1,4 +1,10 @@
-export { mutualLine, NETWORK_PROMPTS, parseGuests } from "./network";
+export {
+  DEFAULT_LOOKUP,
+  lookupText,
+  mutualLine,
+  NETWORK_PROMPTS,
+  parseGuests,
+} from "./network";
 export { createServer, type ServerInfo, serveStdio } from "./server";
 export {
   briefText,

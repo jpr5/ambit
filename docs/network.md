@@ -10,11 +10,11 @@ own words; the tool it uses is named here, with the command that does the same.
 | Who do I know that knows Sam? | `mutual_contacts` | `ambit mutual Sam` |
 | Who could introduce me to Example Robotics? | `find_introductions` | `ambit intro "Example Robotics"` |
 | Here is the guest list. Who do I know? | `match_guest_list` | `ambit guests list.txt` |
-| What have they been up to? | `save_research` | |
+| Look up everyone I met in the last 3 months | `people_to_look_up`, `save_research` | `ambit lookups --met 3` |
 | Maya and Dev worked together | `link_people` | `ambit link <id> <id> worked together` |
 | Import this contacts file | `import_contacts` | `ambit import <file>` |
 
-Three prompts put them together: **Prepare me for my next meeting**, **Who should I see on my trip?**
+Four prompts put them together: **Look up the people in my network**, **Prepare me for my next meeting**, **Who should I see on my trip?**
 and **Who do I know at this event?**
 
 ## Who does the looking up
@@ -28,6 +28,21 @@ a change of role.
 
 The same goes for distances, places to meet, and drafting or sending a note: those are your client's
 own tools.
+
+## Filling in your whole network
+
+Ask your client to look up a group: people you met in the last few months or will meet in the next
+few, everyone you emailed in the last year, a company, a tag, or everyone. `people_to_look_up` hands
+it a batch at a time, whoever you meet soonest first and then your closest. Each person looked up is
+noted, even when nothing certain was found, so asking again carries on where it stopped.
+
+Someone comes up again after 90 days, or however long you say. To keep your network fresh, schedule
+the prompt in your client, such as every weekday: each run does one batch and stops. In Claude, look
+under scheduled tasks. Looking people up uses your client's own allowance.
+
+Only public, professional life is saved: a city and never an address, a role, companies, news. The
+prompt tells the client to leave out health, family, religion, politics and money, not to search for
+anyone's email address or phone number, and not to copy LinkedIn's pages.
 
 ## People in a place
 

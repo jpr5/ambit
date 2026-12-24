@@ -154,7 +154,7 @@ The rules live in `packages/core/src/mail.ts` and are the same everywhere Ambit 
   ordinary guests: `boston-1@`, `all@`, `notetaker@`.
 - **Meetings** count for everyone who came, and can add them. Rooms, people who declined,
   cancelled and all-day events, meetings you declined, and meetings of more than 15 people are left
-  out. Meetings in the next two weeks become each person's "next meeting".
+  out. Meetings in the next three months become each person's "next meeting".
 
 ## How Ambit's own sync runs
 

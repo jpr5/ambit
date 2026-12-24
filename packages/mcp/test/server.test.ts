@@ -94,6 +94,7 @@ describe("the tools", () => {
       "mutual_contacts",
       "find_introductions",
       "match_guest_list",
+      "people_to_look_up",
       "mail_coverage",
     ]);
     expect(
@@ -402,6 +403,31 @@ describe("places, introductions, guest lists and research", () => {
     );
   });
 
+  test("looking people up a batch at a time: done ones drop out, even with nothing found", async () => {
+    const env = await connect(["linkedin/connections-full.csv"]);
+    const ask = async () =>
+      (await env.call("people_to_look_up", { everyone: true, limit: 1 }))
+        .structuredContent as unknown as {
+        due: number;
+        current: number;
+        next: { id: string }[];
+      };
+    const first = await ask();
+    expect(first).toMatchObject({ due: 3, current: 0 });
+    const nothing = await env.call("save_research", {
+      person_id: first.next[0]?.id,
+      findings: [],
+    });
+    expect(nothing.content[0]?.text).toContain("nothing certain found");
+    const second = await ask();
+    expect(second).toMatchObject({ due: 2, current: 1 });
+    expect(second.next[0]?.id).not.toBe(first.next[0]?.id);
+    // With no group, it is people met lately or soon: nobody here.
+    expect((await env.call("people_to_look_up")).content[0]?.text).toStartWith(
+      "0 people in this group",
+    );
+  });
+
   test("research needs a real web address, and saves nothing without one", async () => {
     const env = await connect(["linkedin/connections-full.csv"]);
     for (const source_url of ["my notes", "file:///etc/hosts"]) {
@@ -466,6 +492,7 @@ describe("places, introductions, guest lists and research", () => {
     const { prompts } = await reads.client.listPrompts();
     expect(prompts.map((p) => p.name)).toEqual([
       "catch_up",
+      "enrich_my_network",
       "prepare_for_meeting",
       "who_to_see",
       "who_is_going",

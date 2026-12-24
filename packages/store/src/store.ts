@@ -47,6 +47,7 @@ import {
   type SharedContact,
   type SharedEvent,
   sharedContacts,
+  shownName,
 } from "@ambit/core";
 import { type ContactFileFormat, importContactFile } from "@ambit/importers";
 import type { SqlDriver } from "./driver";
@@ -88,6 +89,8 @@ export type PersonView = {
   }[];
   /** People they know, as the user said or a page showed. */
   knows: PersonLink[];
+  /** When the AI client last looked them up on the web, whatever it found. */
+  lastLookedUp: number | null;
   appearances: {
     source: string;
     format: string;
@@ -140,6 +143,34 @@ export type Found = {
     source: string | null;
     asOf: string | null;
   }[];
+};
+
+/** Who to look up. Everyone who fits any of these; months count back or forward from now. */
+export type LookupGroup = {
+  metMonths?: number;
+  meetingMonths?: number;
+  emailedMonths?: number;
+  company?: string;
+  tag?: string;
+  everyone?: boolean;
+};
+
+export type LookupQueue = {
+  /** People in the group who can be looked up. */
+  inGroup: number;
+  /** Of those, looked up recently enough. */
+  current: number;
+  /** Left out: no full name to look up, or marked never to suggest. */
+  leftOut: number;
+  due: number;
+  next: (PersonSummary & {
+    score: number;
+    nextMeeting: number | null;
+    lastLookedUp: number | null;
+    linkedin: string | null;
+    /** What was found before, to check rather than find again. */
+    found: { kind: FactKind; value: string; asOf: string | null }[];
+  })[];
 };
 
 export type GuestMatch = {
@@ -277,6 +308,7 @@ const PERSON_TABLES = [
   "appearances",
   "interactions",
   "person_tags",
+  "lookups",
 ] as const;
 
 function parseJson<T>(text: unknown): T | null {
@@ -1544,6 +1576,7 @@ export class AmbitStore {
         createdAt: Number(f.created_at),
       })),
       knows: await this.links(scope, id),
+      lastLookedUp: (await this.lookedUp(scope, id)).get(id) ?? null,
       appearances: appearances.map((a) => ({
         source: String(a.label),
         format: String(a.format),
@@ -3033,6 +3066,140 @@ export class AmbitStore {
       );
     }
     return results;
+  }
+
+  /** When each person was last looked up on the web. */
+  private async lookedUp(
+    scope: Scope,
+    personId?: string,
+  ): Promise<Map<string, number>> {
+    const rows = await this.db.all<{ person_id: string; at: number }>(
+      `SELECT person_id, MAX(at) AS at FROM lookups WHERE tenant_id = ? AND owner_id = ?${
+        personId ? " AND person_id = ?" : ""
+      } GROUP BY person_id`,
+      [scope.tenantId, scope.ownerId, ...(personId ? [personId] : [])],
+    );
+    return new Map(rows.map((r) => [r.person_id, Number(r.at)]));
+  }
+
+  /** Record that someone was looked up on the web, and how much was found: nothing counts too. */
+  async markLookedUp(
+    scope: Scope,
+    personId: string,
+    findings: number,
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const id = await this.resolvePersonId(tx, scope, personId);
+      if (!id) throw new Error(`No person ${personId}`);
+      await tx.run(
+        "INSERT INTO lookups (id, tenant_id, owner_id, person_id, origin_person_id, at, findings) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+          this.id(),
+          scope.tenantId,
+          scope.ownerId,
+          id,
+          id,
+          this.now(),
+          findings,
+        ],
+      );
+    });
+  }
+
+  /**
+   * Who in a group is due to be looked up on the web: never, or not for `staleDays`. Whoever the user
+   * meets soonest comes first, then their closest. Asking again after some are done carries on.
+   */
+  async lookupQueue(
+    scope: Scope,
+    group: LookupGroup,
+    options: {
+      limit?: number;
+      staleDays?: number;
+      colleagues?: boolean;
+      now?: number;
+    } = {},
+  ): Promise<LookupQueue> {
+    const now = options.now ?? this.now();
+    const month = 30.44 * 86_400_000;
+    const back = (months: number | undefined, at: number) =>
+      months !== undefined && at <= now && at >= now - months * month;
+    const named = new Set([
+      ...(group.company
+        ? (await this.peopleAt(scope, group.company, 1000)).map((p) => p.id)
+        : []),
+      ...(group.tag
+        ? (await this.peopleTagged(scope, group.tag)).map((p) => p.id)
+        : []),
+    ]);
+    const colleagues = options.colleagues
+      ? new Set<string>()
+      : await this.colleagues(scope);
+    const everyone = await this.everyRelationship(scope, now);
+    const fits = everyone.filter(
+      (r) =>
+        !colleagues.has(r.id) &&
+        (group.everyone === true ||
+          named.has(r.id) ||
+          r.interactions.some((i) =>
+            i.kind === "email"
+              ? back(group.emailedMonths, i.at)
+              : back(group.metMonths, i.at) ||
+                (group.meetingMonths !== undefined &&
+                  i.at > now &&
+                  i.at <= now + group.meetingMonths * month),
+          )),
+    );
+    const standing = new Map(fits.map((r) => [r.id, r.relationship]));
+    const summaries: PersonSummary[] = [];
+    for (let i = 0; i < fits.length; i += 500)
+      summaries.push(
+        ...(await this.summaries(
+          scope,
+          fits.slice(i, i + 500).map((r) => r.id),
+        )),
+      );
+    const able = summaries.filter(
+      (p) =>
+        shownName(p.name, p.email)?.name.trim().includes(" ") &&
+        standing.get(p.id)?.closeness !== "do_not_suggest",
+    );
+    const looked = await this.lookedUp(scope);
+    const stale = now - (options.staleDays ?? 90) * 86_400_000;
+    const due = able.filter((p) => (looked.get(p.id) ?? 0) < stale);
+    const soon = (id: string) =>
+      standing.get(id)?.nextMeeting?.at ?? Number.POSITIVE_INFINITY;
+    due.sort((a, b) => {
+      const [x, y] = [soon(a.id), soon(b.id)];
+      return (
+        (x === y ? 0 : x - y) ||
+        (standing.get(b.id)?.score ?? 0) - (standing.get(a.id)?.score ?? 0) ||
+        a.id.localeCompare(b.id)
+      );
+    });
+    const next: LookupQueue["next"] = [];
+    for (const p of due.slice(0, options.limit ?? 10)) {
+      const page = await this.getPerson(scope, p.id);
+      if (!page) continue;
+      next.push({
+        ...p,
+        score: page.relationship.score,
+        nextMeeting: standing.get(p.id)?.nextMeeting?.at ?? null,
+        lastLookedUp: page.lastLookedUp,
+        linkedin:
+          page.identifiers.find((i) => i.kind === "linkedin")?.value ?? null,
+        found: page.facts
+          .filter((f) => f.source.kind === "research")
+          .map((f) => ({ kind: f.kind, value: f.value, asOf: f.asOf })),
+      });
+    }
+    return {
+      inGroup: able.length,
+      current: able.length - due.length,
+      leftOut: summaries.length - able.length,
+      due: due.length,
+      next,
+    };
   }
 
   /** These people in full, for exporting a selection. Ids that name nobody are left out. */

@@ -233,11 +233,11 @@ export async function syncGoogle(
     }).then((all) => all.filter((m): m is GmailMessage => m !== null));
 
   // Calendar first, since meetings add people: from where the last sync stopped (a day of overlap)
-  // through the next two weeks. Future meetings are read fresh each time: they move and get cancelled.
+  // through the next three months. Future meetings are read fresh each time: they move and get cancelled.
   const since = state.calendar
     ? Math.min(state.calendar.since, now) - DAY
     : now - lookback;
-  const until = now + (options.aheadDays ?? 14) * DAY;
+  const until = now + (options.aheadDays ?? 92) * DAY;
   await store.forgetInteractionsAfter(
     scope,
     connection.sourceId,
@@ -358,12 +358,15 @@ export async function syncGoogle(
       );
       await record(inWindow);
       budget -= messages.length;
-      say(`Mail: read ${report.mail.messages} messages`);
       // The list runs newest first: a page with nothing inside the window is the end of it.
       const times = [
         ...known.values(),
         ...messages.map((m) => Number(m.internalDate ?? 0)),
       ];
+      const oldest = times.length > 0 ? Math.min(...times) : null;
+      say(
+        `Mail: read ${report.mail.messages} messages${oldest === null ? "" : `, back to ${new Date(oldest).toLocaleDateString("en-US", { dateStyle: "medium" })}`}`,
+      );
       const finished =
         !page.nextPageToken ||
         (times.length > 0 && times.every((at) => at < full.cutoff));

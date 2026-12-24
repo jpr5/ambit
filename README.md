@@ -30,7 +30,8 @@ lives in one SQLite file you own.
 - **Find** who to see in a place, who could introduce you to a company or a person, who knows whom,
   who you know on an event's guest list, and who could help with something. [How](docs/network.md).
 - **Keep research**: when your AI client looks someone up, what it finds stays on their page with the
-  web page and date it came from, for you to confirm.
+  web page and date it came from, for you to confirm. Fill in everyone you met lately, or everyone
+  you emailed this year, a batch at a time, and refresh them on a schedule.
 - **Review** what was captured in your browser with `ambit open`: browse people, confirm or remove
   each captured fact in one click (with Undo), tag people, and split a wrong merge. The page is
   served on this computer only, behind a one-time link.
@@ -72,7 +73,7 @@ or `AMBIT_DB` points.
 Ambit's MCP server gives your AI client tools to read your network: `search_people`, `get_person`,
 `people_at_company`, `network_summary`, `strongest_relationships`, `reconnect_suggestions`,
 `people_tagged`, `facts_to_review`, `upcoming_meetings`, `meeting_brief`, `people_in_place`,
-`search_knowledge`, `mutual_contacts`, `find_introductions`, `match_guest_list` and `mail_coverage`. It also gives it a few tools that write, each marked as such
+`search_knowledge`, `mutual_contacts`, `find_introductions`, `match_guest_list`, `people_to_look_up` and `mail_coverage`. It also gives it a few tools that write, each marked as such
 for your client: `remember_fact`, `add_note`, `tag_person`, `set_closeness`, `save_research`,
 `link_people` and `import_contacts`, which only add and
 hold what they add as captured for you to review, and `forget_fact`, which a client should ask you

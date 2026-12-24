@@ -292,6 +292,52 @@ describe.each(drivers)("on $name", (driver) => {
     await store.close();
   });
 
+  test("who to look up: the group asked for, soonest meeting first, and again when stale", async () => {
+    const { store, scope, mail, id } = await network(driver);
+    await store.recordInteractions(scope, mail.sourceId, [
+      met("soon", ["lena@example.net"], -20),
+      met("far", ["ada.reed@example.net"], -100),
+    ]);
+    const names = async (
+      group: Parameters<typeof store.lookupQueue>[1],
+      now = NOW,
+    ) =>
+      (await store.lookupQueue(scope, group, { now })).next.map(
+        (p) => p.name ?? p.email,
+      );
+    expect(await names({ meetingMonths: 3 })).toEqual(["Lena Ortiz"]);
+    expect(await names({ meetingMonths: 4 })).toEqual([
+      "Lena Ortiz",
+      "ada.reed@example.net",
+    ]);
+    // Greg is only an address, greg@: there is no full name to look up.
+    const lately = await store.lookupQueue(
+      scope,
+      { metMonths: 3, emailedMonths: 12 },
+      { now: NOW },
+    );
+    expect(lately).toMatchObject({ inGroup: 2, leftOut: 1, due: 2 });
+    expect(lately.next.map((p) => p.name)).toEqual(["Lena Ortiz", "Maya Chen"]);
+    expect(await names({ company: "Relay Studio" })).toEqual(["Devin Patel"]);
+
+    const lena = await id("Lena Ortiz");
+    const devin = await id("Devin Patel");
+    await store.markLookedUp(scope, lena, 0);
+    expect(await names({ meetingMonths: 3 })).toEqual([]);
+    // Looked up under another entry counts once the two are one.
+    const merge = await store.merge(scope, devin, lena);
+    expect(await names({ company: "Relay Studio" })).toEqual([]);
+    await store.split(scope, merge);
+    expect(await names({ company: "Relay Studio" })).toEqual(["Devin Patel"]);
+    expect(await names({ company: "Fieldwork" }, NOW + 91 * DAY)).toEqual([
+      "Lena Ortiz",
+    ]);
+
+    await store.setCloseness(scope, devin, "do_not_suggest");
+    expect(await names({ company: "Relay Studio" })).toEqual([]);
+    await store.close();
+  });
+
   test("a brief says who else knows each person, without those in the room", async () => {
     const { store, scope, mail, id } = await network(driver);
     await store.linkPeople(
