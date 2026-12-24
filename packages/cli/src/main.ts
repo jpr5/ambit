@@ -48,6 +48,7 @@ import {
 } from "@ambit/store";
 import pkg from "../package.json";
 import { defaultDatabasePath } from "./paths";
+import { takeTurn } from "./turn";
 
 const HELP = `ambit ${pkg.version}: know the people you know, on your own computer.
 
@@ -1012,9 +1013,12 @@ export async function run(
           let running = false;
           const tick = async () => {
             if (running) return;
+            const done = takeTurn(dbPath);
+            if (!done) return;
             running = true;
             await syncAll(store, scope, secrets, true).finally(() => {
               running = false;
+              done();
             });
           };
           setTimeout(tick, 5_000);

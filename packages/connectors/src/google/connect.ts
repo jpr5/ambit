@@ -89,10 +89,9 @@ export async function syncConnection(
 ): Promise<SyncReport> {
   const endpoints = options.endpoints ?? endpointsOf(connection);
   const names = secretNames("google", connection.account);
-  const [refreshToken, clientSecret] = await Promise.all([
-    secrets.get(names.refreshToken),
-    secrets.get(names.clientSecret),
-  ]);
+  // One after the other: the keychain may ask about each.
+  const refreshToken = await secrets.get(names.refreshToken);
+  const clientSecret = await secrets.get(names.clientSecret);
   const clientId = connection.settings.clientId;
   if (!refreshToken || !clientSecret || typeof clientId !== "string") {
     await store.updateConnection(scope, connection.id, {
@@ -136,10 +135,9 @@ export async function disconnectGoogle(
   options: { forget?: boolean } = {},
 ): Promise<{ forgotten: number }> {
   const names = secretNames("google", connection.account);
-  const [refreshToken, clientSecret] = await Promise.all([
-    secrets.get(names.refreshToken),
-    secrets.get(names.clientSecret),
-  ]);
+  // One after the other: the keychain may ask about each.
+  const refreshToken = await secrets.get(names.refreshToken);
+  const clientSecret = await secrets.get(names.clientSecret);
   const clientId = connection.settings.clientId;
   if (refreshToken && clientSecret && typeof clientId === "string") {
     await revokeToken(
