@@ -55,6 +55,11 @@ database, a log or an error message.
 | `fixtures/` | Invented sample files for tests, in each source's real layout. |
 | `docs/` | How things work: matching, scoring, sync, using the network. |
 
+## Giving someone a new extension
+
+Raise the version in `packages/cli/package.json` first. Claude Desktop will not install a build over
+one with the same version: it says it is already installed.
+
 ## Before a pull request
 
 ```sh
