@@ -11,6 +11,7 @@ import {
   type ToolResult,
   TOOLS,
 } from "./tools";
+import { registerReview, VIEW_TOOLS, viewMeta } from "./inline";
 import { NETWORK_PROMPTS } from "./network";
 import { CATCH_UP } from "./via-claude";
 
@@ -42,7 +43,8 @@ export function createServer(ctx: ToolContext, info: ServerInfo): McpServer {
     { name: info.name, title: "Ambit", version: info.version },
     { instructions: INSTRUCTIONS },
   );
-  for (const tool of TOOLS) {
+  for (const tool of ctx.inlineReview ? [...TOOLS, ...VIEW_TOOLS] : TOOLS) {
+    const meta = viewMeta(tool, ctx);
     server.registerTool(
       tool.name,
       {
@@ -50,6 +52,7 @@ export function createServer(ctx: ToolContext, info: ServerInfo): McpServer {
         description: tool.description,
         inputSchema: tool.inputSchema,
         annotations: tool.annotations,
+        ...(meta ? { _meta: meta } : {}),
       },
       async (args: Record<string, unknown>) => {
         try {
@@ -60,6 +63,7 @@ export function createServer(ctx: ToolContext, info: ServerInfo): McpServer {
       },
     );
   }
+  registerReview(server, ctx);
   server.registerPrompt(
     "catch_up",
     {

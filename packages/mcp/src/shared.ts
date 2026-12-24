@@ -17,6 +17,8 @@ export type ToolContext = {
   readContactFile?: (path: string) => Promise<{ label: string; text: string }>;
   /** Reads one public web page, where Ambit may go on the web. */
   readPage?: (url: string) => Promise<WebPage>;
+  /** The review as a page the client can show inside the chat (an MCP App), as one HTML text. */
+  inlineReview?: () => Promise<string>;
   /**
    * Opens a page of the local view in the user's browser, where Ambit runs on their own computer.
    * Says whether a browser took it, and the link if not.

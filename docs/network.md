@@ -13,7 +13,7 @@ own words; the tool it uses is named here, with the command that does the same.
 | Look up everyone I met in the last 3 months | `people_to_look_up`, `read_page`, `save_research` | `ambit lookups --met 3` |
 | What's new with Maya? | `check_pages` | |
 | Maya and Dev worked together | `link_people` | `ambit link <id> <id> worked together` |
-| Show me what's waiting for review | `open_in_browser` | `ambit open` |
+| Show me what's waiting for review | `review_findings` (in the chat), `open_in_browser` | `ambit open` |
 | Import this contacts file | `import_contacts` | `ambit import <file>` |
 
 Four prompts put them together: **Look up the people in my network**, **Prepare me for my next meeting**, **Who should I see on my trip?**

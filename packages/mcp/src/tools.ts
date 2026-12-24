@@ -4,6 +4,7 @@
  *
  * Each returns plain text for the model to read and the same answer as structured content.
  */
+import { SHOW_REVIEW } from "./inline";
 import {
   FACT_KINDS,
   type FactKind,
@@ -255,7 +256,7 @@ async function capture(
   switch (result.status) {
     case "added":
       return plain(
-        `Saved for ${who}: ${kind.replace("_", " ")} "${value}". It is held as captured until the user confirms it, on the review page (open_in_browser).`,
+        `Saved for ${who}: ${kind.replace("_", " ")} "${value}". It is held as captured until the user confirms it, with review_findings.`,
         { saved: true, factId: result.factId, personId: person.id },
       );
     case "exists":
@@ -565,7 +566,7 @@ export const TOOLS: Tool[] = [
     name: "facts_to_review",
     title: "Captured facts to review",
     description:
-      "What was captured from conversations and the web and is waiting for the user to confirm or remove, newest first, with who it is about and the words or page it came from. Only the user confirms: when they want to go through it, open their review page with open_in_browser.",
+      "What was captured from conversations and the web and is waiting for the user to confirm or remove, newest first, with who it is about and the words or page it came from. Only the user confirms: when they want to go through it, show it with review_findings.",
     inputSchema: z.strictObject({
       limit: z
         .number()
@@ -595,7 +596,7 @@ export const TOOLS: Tool[] = [
     name: "open_in_browser",
     title: "Open Ambit in the browser",
     description:
-      "Open Ambit's own page in the browser on the user's computer. Use it when they ask to see, open or go through something in Ambit: review is where they confirm or remove what was captured, a person at a time; person is one person's page (give person_id); people is everyone, with search and export; meetings; merges, where a wrong merge is split. The page works until their AI client quits.",
+      "Open Ambit's own page in the browser on the user's computer. Use it when they ask to see, open or go through something in Ambit: review is where they confirm or remove what was captured (review_findings shows the same inside the chat: prefer it); person is one person's page (give person_id); people is everyone, with search and export; meetings; merges, where a wrong merge is split. The page works until their AI client quits.",
     inputSchema: z.strictObject({
       page: z
         .enum(["review", "people", "person", "meetings", "merges"])
@@ -858,5 +859,7 @@ export { type Tool, type ToolContext, ToolInputError, type ToolResult };
 
 // Places, introductions, guest lists, research.
 TOOLS.push(...NETWORK_TOOLS);
+// The review, inside the chat.
+TOOLS.push(SHOW_REVIEW);
 // Mail and calendar read through the AI client's own connectors.
 TOOLS.push(...VIA_CLAUDE_TOOLS);

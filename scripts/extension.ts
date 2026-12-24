@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { TOOLS } from "@ambit/mcp";
 import tailwind from "bun-plugin-tailwind";
 import pkg from "../packages/cli/package.json";
+import { buildInlineReview } from "../packages/web/src/inline/build";
 import { signForMac } from "./sign";
 
 const TARGETS = {
@@ -74,6 +75,7 @@ async function build(target: Target) {
     },
     minify: true,
     sourcemap: "none",
+    define: { AMBIT_INLINE_REVIEW: JSON.stringify(await buildInlineReview()) },
     plugins: [tailwind],
   });
   if (!result.success) {

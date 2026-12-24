@@ -7,9 +7,11 @@ import type {
   MutualContact,
   PersonSummary,
   PersonView,
-  ReviewItem,
   UpcomingMeeting,
 } from "@ambit/store";
+import type { ToReview } from "./review";
+
+export type { ToReview };
 
 const KEY = "ambit-token";
 
@@ -62,8 +64,6 @@ export type Summary = {
   merges: number;
   meetings: number;
 };
-
-export type ToReview = { person: PersonSummary; items: ReviewItem[] };
 
 export type Merge = {
   id: string;

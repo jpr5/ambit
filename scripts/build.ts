@@ -3,6 +3,7 @@
  * Bun's build API rather than `bun build --compile`, so the page's Tailwind is compiled too.
  */
 import tailwind from "bun-plugin-tailwind";
+import { buildInlineReview } from "../packages/web/src/inline/build";
 import { signForMac } from "./sign";
 
 // Windows runs only what ends in .exe; `bun build --compile` adds it itself, the build API does not.
@@ -16,6 +17,7 @@ const result = await Bun.build({
   compile: { outfile },
   minify: true,
   sourcemap: "none",
+  define: { AMBIT_INLINE_REVIEW: JSON.stringify(await buildInlineReview()) },
   plugins: [tailwind],
 });
 for (const log of result.logs) console.error(log);

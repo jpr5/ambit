@@ -106,6 +106,7 @@ describe("the tools", () => {
       "match_guest_list",
       "people_to_look_up",
       "read_page",
+      "review_findings",
       "mail_coverage",
     ]);
     expect(

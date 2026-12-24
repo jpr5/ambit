@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+body {
+  font-family: var(--font-sans, system-ui, sans-serif);
+}
+
+/* The chat's dark theme: the same classes, with the few greys the review uses turned around. */
+:root[data-theme="dark"] {
+  --color-white: #262624;
+  --color-stone-100: #3a3936;
+  --color-stone-200: #403f3b;
+  --color-stone-300: #56544f;
+  --color-stone-400: #8d8a82;
+  --color-stone-500: #a8a59c;
+  --color-stone-900: #f5f4ef;
+  --color-red-700: #f28b82;
+}

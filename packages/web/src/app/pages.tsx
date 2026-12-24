@@ -1,9 +1,10 @@
 import { shownName } from "@ambit/core";
-import type { FactAction, PersonView } from "@ambit/store";
+import type { PersonView } from "@ambit/store";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { api, type Merge, type ToReview } from "./client";
+import { button, kindLabel, Origin, PersonReview, quiet } from "./review";
 
 const day = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { dateStyle: "medium" });
@@ -15,8 +16,6 @@ const when = (ms: number) =>
     hour: "numeric",
     minute: "2-digit",
   });
-const kindLabel = (kind: string) =>
-  `${kind[0]?.toUpperCase()}${kind.slice(1).replace("_", " ")}`;
 
 function Heading({ children }: { children: ReactNode }) {
   return (
@@ -58,10 +57,6 @@ function Loading({ error, what }: { error: Error | null; what: string }) {
     );
   return <p className="text-stone-500">Loading {what}…</p>;
 }
-
-const button =
-  "rounded-md border border-stone-300 bg-white px-2.5 py-1 text-sm hover:bg-stone-100 disabled:opacity-50";
-const quiet = "text-sm text-stone-500";
 
 /** Every query that a change to the network can affect. */
 function useRefresh() {
@@ -191,37 +186,6 @@ export function PeoplePage() {
 }
 
 // One person
-
-/** When a fact was so, and a link to the page it came from. */
-function Origin({
-  asOf,
-  source,
-}: {
-  asOf: string | null;
-  source: { kind: string; ref: string | null };
-}) {
-  const page =
-    source.kind === "research" && /^https?:/.test(source.ref ?? "")
-      ? source.ref
-      : null;
-  if (!asOf && !page) return null;
-  return (
-    <span className={`${quiet} ml-2`}>
-      {asOf}
-      {asOf && page ? ", " : ""}
-      {page ? (
-        <a
-          href={page}
-          target="_blank"
-          rel="noreferrer"
-          className="underline hover:text-stone-900"
-        >
-          {new URL(page).hostname.replace(/^www\./, "")}
-        </a>
-      ) : null}
-    </span>
-  );
-}
 
 /** Who else you know that knows them, and how Ambit can tell. */
 function Mutual({ id }: { id: string }) {
@@ -532,148 +496,30 @@ export function PersonPage({ id }: { id: string }) {
 
 // Review
 
-/** One person's findings, decided together. What was decided stays in place, with Undo. */
-function PersonReview({ person, items }: ToReview) {
+/** A person's findings on the page, saved through the local view's API. */
+function PersonOnPage(props: ToReview) {
   const client = useQueryClient();
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
-  const [confirmed, setConfirmed] = useState<string[]>([]);
-  const act = useMutation({
-    mutationFn: ({ ids, action }: { ids: string[]; action: FactAction }) =>
-      api.reviewFacts(ids, action),
-    onSuccess: (_r, { ids, action }) => {
-      if (action === "confirm") setConfirmed(ids);
-      else if (action === "reopen") setConfirmed([]);
-      else
-        setRemoved((held) => {
-          const next = new Set(held);
-          for (const id of ids)
-            if (action === "remove") next.add(id);
-            else next.delete(id);
-          return next;
-        });
-      // Not the review list itself: nothing may move under the pointer.
-      return client.invalidateQueries({
-        predicate: (q) => q.queryKey[0] !== "review",
-      });
-    },
-  });
-  const name = shownName(person.name, person.email)?.name ?? "(no name)";
-  const waiting = items
-    .filter((i) => !removed.has(i.factId))
-    .map((i) => i.factId);
-  const undo = (ids: string[], action: "reopen" | "restore", what: string) => (
-    <button
-      type="button"
-      className={button}
-      aria-label={`Undo ${what}`}
-      disabled={act.isPending}
-      onClick={() => act.mutate({ ids, action })}
-    >
-      Undo
-    </button>
-  );
-  if (confirmed.length > 0 || waiting.length === 0) {
-    const done = confirmed.length > 0;
-    return (
-      <li className="flex items-center gap-3 px-4 py-3 text-stone-500">
-        <span className="flex-1">
-          {done
-            ? `Confirmed ${confirmed.length} for ${name}.`
-            : `Removed everything for ${name}.`}
-        </span>
-        {done
-          ? undo(confirmed, "reopen", `confirming ${name}`)
-          : undo([...removed], "restore", `removing ${name}`)}
-      </li>
-    );
-  }
+  const { person } = props;
   return (
-    <li className="px-4 py-4">
-      <div className="flex items-start gap-3">
-        <div className="flex-1">
-          <Link
-            to="/people/$id"
-            params={{ id: person.id }}
-            className="font-medium hover:underline"
-          >
-            {name}
-          </Link>
-          <p className={quiet}>
-            {[person.headline, person.email].filter(Boolean).join(" · ")}
-          </p>
-        </div>
-        <button
-          type="button"
-          className={button}
-          aria-label={`Confirm all for ${name}`}
-          disabled={act.isPending}
-          onClick={() => act.mutate({ ids: waiting, action: "confirm" })}
+    <PersonReview
+      {...props}
+      title={
+        <Link
+          to="/people/$id"
+          params={{ id: person.id }}
+          className="font-medium hover:underline"
         >
-          {waiting.length === 1 ? "Confirm" : `Confirm all ${waiting.length}`}
-        </button>
-        {items.length > 1 ? (
-          <button
-            type="button"
-            className={button}
-            aria-label={`Remove all for ${name}`}
-            title="For when this is somebody else. None of it will be saved again."
-            disabled={act.isPending}
-            onClick={() => act.mutate({ ids: waiting, action: "remove" })}
-          >
-            Remove all
-          </button>
-        ) : null}
-      </div>
-      <ul aria-label={`Found for ${name}`} className="mt-2 space-y-2">
-        {items.map((item) => {
-          const what = `${item.kind.replace("_", " ")}: ${item.value}`;
-          if (removed.has(item.factId))
-            return (
-              <li
-                key={item.factId}
-                className="flex items-start gap-3 text-stone-400"
-              >
-                <s className="flex-1">
-                  {kindLabel(item.kind)}: {item.value}
-                </s>
-                {undo([item.factId], "restore", `removing ${what}`)}
-              </li>
-            );
-          return (
-            <li key={item.factId} className="flex items-start gap-3">
-              <div className="flex-1">
-                <p>
-                  <span className="text-stone-500">
-                    {kindLabel(item.kind)}:{" "}
-                  </span>
-                  <span className="whitespace-pre-line">{item.value}</span>
-                  <Origin asOf={item.asOf} source={item.source} />
-                </p>
-                {item.quote ? (
-                  <p className={quiet}>From "{item.quote}"</p>
-                ) : null}
-              </div>
-              <button
-                type="button"
-                className={button}
-                aria-label={`Remove ${what}`}
-                disabled={act.isPending}
-                onClick={() =>
-                  act.mutate({ ids: [item.factId], action: "remove" })
-                }
-              >
-                ✕
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {act.error ? (
-        <p role="alert" className="mt-2 text-sm text-red-700">
-          {act.error.message}
-        </p>
-      ) : null}
-    </li>
+          {shownName(person.name, person.email)?.name ?? "(no name)"}
+        </Link>
+      }
+      decide={async (ids, action) => {
+        await api.reviewFacts(ids, action);
+        // Not the review list itself: nothing may move under the pointer.
+        await client.invalidateQueries({
+          predicate: (q) => q.queryKey[0] !== "review",
+        });
+      }}
+    />
   );
 }
 
@@ -704,7 +550,7 @@ export function ReviewPage() {
           className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-white"
         >
           {review.data.map((r) => (
-            <PersonReview key={r.person.id} {...r} />
+            <PersonOnPage key={r.person.id} {...r} />
           ))}
         </ul>
       )}

@@ -22,7 +22,7 @@ import {
   readPage,
 } from "@ambit/connectors";
 import { UnrecognizedContactFileError } from "@ambit/importers";
-import { type LocalView, startLocalView } from "@ambit/web";
+import { inlineReview, type LocalView, startLocalView } from "@ambit/web";
 import { type Scope, shownName } from "@ambit/core";
 import {
   briefText,
@@ -1124,7 +1124,7 @@ export async function run(
           return { opened: await openUrl(url), url };
         };
         await serveStdio(
-          { store, scope, readContactFile, readPage, openView },
+          { store, scope, readContactFile, readPage, openView, inlineReview },
           { name: "ambit", version: pkg.version },
         );
         if (timer) clearInterval(timer);
