@@ -182,6 +182,7 @@ const REQUEST_SUBJECTS = [
   // A request desk's group puts its name in front of the subject: "Re: [privacy] ...".
   /^(?:(?:re|fwd?|aw|wg)\s*:\s*)*\[(?:privacy|dpo|gdpr|data[- ]?protection|unsubscribe)\]/,
   /\b(?:gdpr|ccpa|cpra|dsgvo)\b.*\b(?:request|demand|erasure|deletion)\b/,
+  /\b(?:request|demand|erasure|deletion)\b.*\b(?:gdpr|ccpa|cpra|dsgvo)\b/,
   /\bright to (?:erasure|be forgotten)\b|\bdata subject (?:access )?request\b/,
   /\b(?:delete|erase|close) (?:my|your)\b.{0,40}\b(?:account|data|information)\b/,
   /^(?:(?:re|fwd?|aw|wg)\s*:\s*)*(?:delete|close) account$/,
