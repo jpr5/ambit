@@ -3,6 +3,7 @@
  * Bun's build API rather than `bun build --compile`, so the page's Tailwind is compiled too.
  */
 import tailwind from "bun-plugin-tailwind";
+import { signForMac } from "./sign";
 
 // Windows runs only what ends in .exe; `bun build --compile` adds it itself, the build API does not.
 const named = process.argv[2] ?? "dist/ambit";
@@ -19,4 +20,5 @@ const result = await Bun.build({
 });
 for (const log of result.logs) console.error(log);
 if (!result.success) process.exit(1);
+signForMac(outfile);
 console.log(`Built ${outfile}`);

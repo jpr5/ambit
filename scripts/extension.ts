@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { TOOLS } from "@ambit/mcp";
 import tailwind from "bun-plugin-tailwind";
 import pkg from "../packages/cli/package.json";
+import { signForMac } from "./sign";
 
 const TARGETS = {
   "darwin-arm64": { bun: "bun-darwin-arm64", platform: "darwin", exe: "ambit" },
@@ -79,6 +80,8 @@ async function build(target: Target) {
     for (const log of result.logs) console.error(log);
     throw new Error(`Building the binary for ${target} failed`);
   }
+  if (TARGETS[target].platform === "darwin")
+    signForMac(join(dir, "server", TARGETS[target].exe));
   await Bun.write(
     join(dir, "manifest.json"),
     `${JSON.stringify(manifest(target), null, 2)}\n`,
