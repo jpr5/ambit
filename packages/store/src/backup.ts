@@ -111,6 +111,8 @@ export async function removeFromBackups(
     } finally {
       await db.close();
     }
+    for (const suffix of ["-wal", "-shm"])
+      rmSync(path + suffix, { force: true });
   }
   return changed;
 }

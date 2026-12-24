@@ -332,6 +332,11 @@ type Row = Record<string, unknown>;
 /** Sources that are a copy of a mailbox, not its own sync: a Takeout export, the AI client. */
 const MAILBOX_COPIES: ReadonlySet<string> = new Set(["takeout", "claude"]);
 
+/** An email address inside running text. */
+const ADDRESS_IN_TEXT = /[^\s<>()[\],;:"']+@[^\s<>()[\],;:"'@]+\.[a-z]{2,}/gi;
+/** What stands in a subject where a removed person's address or name was. */
+const REMOVED = "[removed]";
+
 const PERSON_TABLES = [
   "identifiers",
   "roles",
@@ -1968,7 +1973,7 @@ export class AmbitStore {
               interaction.kind,
               interaction.direction,
               interaction.at,
-              interaction.subject,
+              await this.withoutRemoved(tx, scope, interaction.subject),
               this.now(),
             ],
           );
@@ -2101,6 +2106,78 @@ export class AmbitStore {
     return false;
   }
 
+  /** A subject with the addresses of people the user removed taken out. */
+  private async withoutRemoved(
+    tx: SqlDriver,
+    scope: Scope,
+    subject: string | null,
+  ): Promise<string | null> {
+    if (!subject?.includes("@")) return subject;
+    let text = subject;
+    for (const [found] of subject.matchAll(ADDRESS_IN_TEXT)) {
+      const email = normalizeEmail(found);
+      if (!email) continue;
+      const [row] = await tx.all(
+        "SELECT id FROM kept_out WHERE tenant_id = ? AND owner_id = ? AND fingerprint = ?",
+        [
+          scope.tenantId,
+          scope.ownerId,
+          this.fingerprint(scope, "email", email),
+        ],
+      );
+      if (row) text = text.replaceAll(found, REMOVED);
+    }
+    return text;
+  }
+
+  /**
+   * Take the addresses of removed people, and these full names, out of the subjects of mail and
+   * meetings with everyone else. Returns how many subjects changed.
+   */
+  async redactRemoved(
+    scope: Scope,
+    names: readonly string[] = [],
+    tx: SqlDriver = this.db,
+  ): Promise<number> {
+    const s = [scope.tenantId, scope.ownerId];
+    const like = names.map((n) => `%${n.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+    const rows = await tx.all<{ id: string; subject: string }>(
+      `SELECT id, subject FROM interactions WHERE tenant_id = ? AND owner_id = ? AND (subject LIKE '%@%'${like
+        .map(
+          () =>
+            " OR subject LIKE ? ESCAPE '\\' OR lower(subject) LIKE ? ESCAPE '\\'",
+        )
+        .join("")})`,
+      [...s, ...like.flatMap((n) => [n, n.toLowerCase()])],
+    );
+    let changed = 0;
+    for (const { id, subject } of rows) {
+      let text = (await this.withoutRemoved(tx, scope, subject)) ?? "";
+      for (const name of names)
+        text = text.replace(
+          new RegExp(
+            `(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`,
+            "giu",
+          ),
+          REMOVED,
+        );
+      if (text === subject) continue;
+      await tx.run(
+        "UPDATE interactions SET subject = ? WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+        [text, id, ...s],
+      );
+      changed++;
+    }
+    return changed;
+  }
+
+  /** Rewrite a SQLite file without the space deleted rows leave behind. Nothing to do on Postgres. */
+  async compact(): Promise<void> {
+    if (this.db.dialect !== "sqlite") return;
+    await this.db.exec("VACUUM");
+    await this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  }
+
   /** A person's id with those of everyone merged into them: a backup may hold them apart. */
   async entriesOf(
     scope: Scope,
@@ -2117,8 +2194,9 @@ export class AmbitStore {
   }
 
   /**
-   * Remove a person and everything held about them, with everyone merged into them. This cannot be
-   * undone. Their email addresses and LinkedIn profile are kept only as fingerprints, so no later
+   * Remove a person and everything held about them, with everyone merged into them. Subjects of mail
+   * with other people lose their address and full name. What the user wrote about someone else stays,
+   * even where it names them. This cannot be undone. Their email addresses and LinkedIn profile are kept only as fingerprints, so no later
    * sync or import adds them again; {@link letBack} lifts that. Someone known by a name or a phone
    * number alone cannot be recognised, so an import can add them again.
    */
@@ -2147,6 +2225,12 @@ export class AmbitStore {
           ],
         );
       }
+      // Full names only, and not one that somebody else here has too.
+      const named = await tx.all<{ display_name: string }>(
+        `SELECT DISTINCT display_name FROM people p WHERE id IN (${marks}) AND display_name LIKE '% %' AND tenant_id = ? AND owner_id = ?
+           AND NOT EXISTS (SELECT 1 FROM people o WHERE o.name_key = p.name_key AND o.tenant_id = p.tenant_id AND o.owner_id = p.owner_id AND o.id NOT IN (${marks}))`,
+        [...group, ...s, ...group],
+      );
       const companies = await tx.all<{ company_id: string }>(
         `SELECT DISTINCT company_id FROM roles WHERE person_id IN (${marks}) AND tenant_id = ? AND owner_id = ?`,
         [...group, ...s],
@@ -2169,6 +2253,11 @@ export class AmbitStore {
           [...group, ...group, ...s],
         );
       }
+      await this.redactRemoved(
+        scope,
+        named.map((n) => n.display_name.trim()).filter((n) => n.includes(" ")),
+        tx,
+      );
       // The history of what was done to them, which can quote an address a merge matched on.
       for (const id of group) {
         await tx.run(

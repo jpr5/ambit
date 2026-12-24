@@ -187,7 +187,9 @@ While `ambit mcp` runs, it syncs every connected account in the background every
   know about them.
 - `ambit remove <id>` removes a person and everything about them, for good. Later syncs and imports
   don't add them again: Ambit keeps a one-way fingerprint of their email addresses and LinkedIn
-  profile, not the addresses. `--backups` removes them from the daily backups too. `ambit let-back
+  profile, not the addresses. Their address and full name are
+  also taken out of the subjects of mail with other people; notes you wrote about someone else are
+  left as they are. `--backups` removes them from the daily backups too. `ambit let-back
   <email>` lifts it. Someone with only a name or a phone number can't be recognised, so importing
   them again adds them.
 - `ambit requests` lists people who are here only because they asked to be deleted or unsubscribed,

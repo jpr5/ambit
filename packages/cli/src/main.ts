@@ -1014,6 +1014,7 @@ export async function run(
         print(
           `Removed ${removed === 1 ? "1 person" : `${removed} people`}. No sync or import will add them again.`,
         );
+        await store.compact();
         const held = listBackups(dbPath).length;
         if (values.backups)
           print(`Also removed from ${changed} of ${held} backups.`);

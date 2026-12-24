@@ -3,7 +3,7 @@
  */
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FoundInteraction, interactionFromMail } from "@ambit/core";
@@ -175,6 +175,50 @@ describe.each(drivers)("on $name", (driver) => {
   });
 });
 
+describe.each(drivers)("subjects on $name", (driver) => {
+  test("a removed person's address and full name leave the subjects of other people's mail", async () => {
+    const db = await driver.open();
+    const store = await AmbitStore.open(db);
+    const scope = await store.localScope();
+    const mail = await store.connect(scope, "google", "me@example.com");
+    const ada = "Ada Park <ada@example.org>";
+    await store.importFile(scope, {
+      label: "lee.vcf",
+      text: "BEGIN:VCARD\nVERSION:3.0\nFN:Lee Moss\nORG:Hale Works\nTITLE:Lead\nEND:VCARD\n",
+    });
+    await store.recordInteractions(scope, mail.sourceId, [
+      sent("a", "Robin Hale <robin@example.net>", "Hello"),
+      sent("b", ada, "Fwd: Delete me: Robin@example.net, says ROBIN HALE"),
+      sent("c", ada, "Robin Halewood and x.robin@example.net"),
+      sent("d", "Lee Moss <lee@example.org>", "Hi"),
+      sent("f", ada, "Lunch with Lee Moss"),
+    ]);
+    const id = async (q: string) =>
+      (await store.searchPeople(scope, q))[0]?.id ?? "";
+    await store.removePerson(scope, await id("robin@example.net"));
+    expect(await store.searchPeople(scope, "Lee Moss")).toHaveLength(2);
+    // Another Lee Moss is still here, so the name stays.
+    await store.removePerson(scope, await id("lee@example.org"));
+    // A later message that quotes the address does not bring it back.
+    await store.recordInteractions(scope, mail.sourceId, [
+      sent("g", ada, "Re: Delete me: robin@example.net"),
+    ]);
+    expect(
+      (
+        await db.all<{ subject: string }>(
+          "SELECT subject FROM interactions WHERE external_id IN ('b', 'c', 'f', 'g') ORDER BY external_id",
+        )
+      ).map((r) => r.subject),
+    ).toEqual([
+      "Fwd: Delete me: [removed], says [removed]",
+      "Robin Halewood and x.robin@example.net",
+      "Lunch with Lee Moss",
+      "Re: Delete me: [removed]",
+    ]);
+    await store.close();
+  });
+});
+
 test("removed people leave the backups, and the files themselves", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ambit-removal-"));
   try {
@@ -194,7 +238,9 @@ test("removed people leave the backups, and the files themselves", async () => {
     expect(await removeFromBackups(path, [robin])).toBe(1);
     expect(await removeFromBackups(path, [robin])).toBe(0);
     await store.removePerson(scope, robin);
+    await store.compact();
     await store.close();
+    expect(readdirSync(join(dir, "backups"))).toHaveLength(1);
     for (const file of [path, backup])
       expect(readFileSync(file).includes("robin@example.net")).toBe(false);
     const db = new Database(backup, { readonly: true });
