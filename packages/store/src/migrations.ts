@@ -278,4 +278,25 @@ CREATE TABLE lookups (
 CREATE INDEX lookups_by_person ON lookups (person_id, at);
 `,
   },
+  {
+    version: 7,
+    name: "pages about each person, to check again",
+    sql: `
+CREATE TABLE person_pages (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people (id),
+  origin_person_id TEXT NOT NULL REFERENCES people (id),
+  kind TEXT NOT NULL,
+  url TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  read_at BIGINT,
+  digest TEXT,
+  removed_at BIGINT,
+  UNIQUE (tenant_id, owner_id, origin_person_id, url)
+);
+CREATE INDEX person_pages_by_person ON person_pages (person_id);
+`,
+  },
 ];

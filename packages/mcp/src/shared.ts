@@ -10,6 +10,17 @@ export type ToolContext = {
   scope: Scope;
   /** Reads a contacts file the user named, where Ambit runs on their own computer. */
   readContactFile?: (path: string) => Promise<{ label: string; text: string }>;
+  /** Reads one public web page, where Ambit may go on the web. */
+  readPage?: (url: string) => Promise<WebPage>;
+};
+
+export type WebPage = {
+  url: string;
+  title: string | null;
+  text: string;
+  links: { text: string; url: string }[];
+  /** The same for the same text. */
+  digest: string;
 };
 
 export type ToolResult = {
@@ -175,12 +186,18 @@ export async function onePerson(
         content: [{ type: "text", text: `No person with id ${id}.` }],
         isError: true,
       };
-    return { id: person.id, name: person.name };
+    return {
+      id: person.id,
+      name: shownName(person.name, firstEmail(person))?.name ?? null,
+    };
   }
   if (!name) throw new ToolInputError('Give "person_id" or "name"');
   const found = await store.searchPeople(scope, name, 10);
   if (found.length === 1 && found[0])
-    return { id: found[0].id, name: found[0].name };
+    return {
+      id: found[0].id,
+      name: shownName(found[0].name, found[0].email)?.name ?? null,
+    };
   if (found.length === 0) {
     return {
       content: [

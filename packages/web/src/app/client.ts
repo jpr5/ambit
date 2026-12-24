@@ -88,6 +88,8 @@ export const api = {
     call<MutualContact[]>("GET", `/people/${encodeURIComponent(id)}/mutual`),
   unlink: (id: string) =>
     call("POST", `/links/${encodeURIComponent(id)}/remove`, {}),
+  removePage: (id: string) =>
+    call("POST", `/pages/${encodeURIComponent(id)}/remove`, {}),
   exportCsv: (ids: string[]) =>
     call<{ csv: string }>("POST", "/export", { ids }),
   review: () => call<ReviewItem[]>("GET", "/review"),

@@ -113,6 +113,8 @@ export function personText(p: PersonView): string {
       `Sources: ${p.appearances.map((a) => `${a.source} (${a.ref})`).join("; ")}`,
     );
   }
+  for (const page of p.pages)
+    lines.push(`Page: ${page.url} (${page.kind.replace("_", " ")})`);
   if (p.tags.length > 0) lines.push(`Tags: ${p.tags.join(", ")}`);
   lines.push(...relationshipLines(p.relationship));
   for (const same of p.possiblySame)
@@ -542,7 +544,7 @@ export const TOOLS: Tool[] = [
     name: "facts_to_review",
     title: "Captured facts to review",
     description:
-      "What was captured from conversations and is waiting for the user to confirm or remove, newest first, with who it is about and the words it came from.",
+      "What was captured from conversations and the web and is waiting for the user to confirm or remove, newest first, with who it is about and the words or page it came from.",
     inputSchema: z.strictObject({
       limit: z
         .number()
@@ -561,7 +563,7 @@ export const TOOLS: Tool[] = [
         items
           .map(
             (i) =>
-              `${i.personName ?? "(no name)"}: ${i.kind.replace("_", " ")} "${i.value}" (${i.status} ${day(i.createdAt)})${i.quote ? `, from "${i.quote}"` : ""} [fact ${i.factId}]`,
+              `${nameText(i.personName, i.personEmail)}: ${i.kind.replace("_", " ")} "${i.value}"${i.asOf ? `, as of ${i.asOf}` : ""} (${i.status} ${day(i.createdAt)})${i.quote ? `, from "${i.quote}"` : ""}${i.source.kind === "research" && i.source.ref ? `, from ${i.source.ref}` : ""} [fact ${i.factId}]`,
           )
           .join("\n"),
         { items },

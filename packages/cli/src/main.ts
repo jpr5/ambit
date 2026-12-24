@@ -19,6 +19,7 @@ import {
   type Secrets,
   type SyncReport,
   syncAccount,
+  readPage,
 } from "@ambit/connectors";
 import { UnrecognizedContactFileError } from "@ambit/importers";
 import { startLocalView } from "@ambit/web";
@@ -1025,7 +1026,7 @@ export async function run(
           timer = setInterval(tick, 30 * 60_000);
         }
         await serveStdio(
-          { store, scope, readContactFile },
+          { store, scope, readContactFile, readPage },
           { name: "ambit", version: pkg.version },
         );
         if (timer) clearInterval(timer);

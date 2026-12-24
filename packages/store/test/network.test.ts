@@ -338,6 +338,32 @@ describe.each(drivers)("on $name", (driver) => {
     await store.close();
   });
 
+  test("pages kept for a person: once each, through a merge and a split, and gone when removed", async () => {
+    const { store, scope, id } = await network(driver);
+    const lena = await id("Lena Ortiz");
+    const devin = await id("Devin Patel");
+    const site = { kind: "site" as const, url: "https://lena.example.net/" };
+    const urls = async (person: string) =>
+      (await store.getPerson(scope, person))?.pages.map((p) => p.url);
+    expect(await store.savePages(scope, lena, [site, site])).toBe(1);
+    expect(await store.savePages(scope, devin, [site])).toBe(1);
+    const [page] = (await store.getPerson(scope, lena))?.pages ?? [];
+    await store.pageRead(scope, page?.id ?? "", "abc");
+    const merge = await store.merge(scope, devin, lena);
+    expect((await store.getPerson(scope, devin))?.pages).toMatchObject([
+      { url: site.url, digest: "abc" },
+    ]);
+    await store.split(scope, merge);
+    expect(await urls(lena)).toEqual([site.url]);
+
+    expect(await store.removePage(scope, page?.id ?? "")).toBe(true);
+    expect(await store.removePage(scope, page?.id ?? "")).toBe(false);
+    expect(await store.savePages(scope, lena, [site])).toBe(0);
+    expect(await urls(lena)).toEqual([]);
+    expect(await urls(devin)).toEqual([site.url]);
+    await store.close();
+  });
+
   test("a brief says who else knows each person, without those in the room", async () => {
     const { store, scope, mail, id } = await network(driver);
     await store.linkPeople(

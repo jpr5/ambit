@@ -16,6 +16,7 @@ export {
   TOOLS,
   when,
 } from "./tools";
+export type { WebPage } from "./shared";
 export {
   CATCH_UP,
   eventFromReport,

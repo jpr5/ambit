@@ -266,6 +266,41 @@ function Mutual({ id }: { id: string }) {
   );
 }
 
+/** Their own pages, which a refresh reads again. */
+function Pages({ person }: { person: PersonView }) {
+  const refresh = useRefresh();
+  const remove = useMutation({
+    mutationFn: api.removePage,
+    onSuccess: refresh,
+  });
+  if (person.pages.length === 0) return null;
+  return (
+    <ul aria-label="Pages" className="mt-3 space-y-1 text-sm">
+      {person.pages.map((page) => (
+        <li key={page.id} className="flex items-center gap-3">
+          <a
+            href={page.url}
+            target="_blank"
+            rel="noreferrer"
+            className="flex-1 break-all underline"
+          >
+            {page.url.replace(/^https?:\/\/(www\.)?|\/$/g, "")}
+          </a>
+          <button
+            type="button"
+            className={button}
+            aria-label={`Not their page: ${page.url}`}
+            title="Stop checking this page"
+            onClick={() => remove.mutate(page.id)}
+          >
+            ✕
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Facts({ person }: { person: PersonView }) {
   const refresh = useRefresh();
   const act = useMutation({
@@ -460,6 +495,7 @@ export function PersonPage({ id }: { id: string }) {
       </Card>
       <Card title="What you know">
         <Facts person={p} />
+        <Pages person={p} />
         {p.lastLookedUp ? (
           <p className={`${quiet} mt-3`}>
             Last looked up on the web {day(p.lastLookedUp)}.

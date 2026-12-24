@@ -10,7 +10,12 @@ import {
   InMemoryTransport,
   LATEST_PROTOCOL_VERSION,
 } from "@modelcontextprotocol/client";
-import { createServer, parseGuests, type ServerInfo } from "../src";
+import {
+  createServer,
+  parseGuests,
+  type ServerInfo,
+  type WebPage,
+} from "../src";
 
 const info: ServerInfo = { name: "ambit", version: "0.0.0-test" };
 const fixture = (path: string) =>
@@ -24,7 +29,10 @@ type Result = {
 };
 
 /** A database with the given fixtures, and an SDK client connected to Ambit's server over it. */
-async function connect(paths: string[]) {
+async function connect(
+  paths: string[],
+  readPage?: (url: string) => Promise<WebPage>,
+) {
   const store = await AmbitStore.open(openSqlite(":memory:"));
   const scope: Scope = await store.localScope();
   for (const path of paths)
@@ -38,6 +46,7 @@ async function connect(paths: string[]) {
         label: path,
         text: await fixture(path),
       }),
+      ...(readPage ? { readPage } : {}),
     },
     info,
   ).connect(serverSide);
@@ -95,6 +104,7 @@ describe("the tools", () => {
       "find_introductions",
       "match_guest_list",
       "people_to_look_up",
+      "read_page",
       "mail_coverage",
     ]);
     expect(
@@ -105,6 +115,7 @@ describe("the tools", () => {
       "tag_person",
       "set_closeness",
       "save_research",
+      "check_pages",
       "link_people",
       "import_contacts",
       "record_mail_and_meetings",
@@ -426,6 +437,98 @@ describe("places, introductions, guest lists and research", () => {
     expect((await env.call("people_to_look_up")).content[0]?.text).toStartWith(
       "0 people in this group",
     );
+  });
+
+  test("pages kept for someone: a refresh gives back only what changed", async () => {
+    const site: Record<string, string> = {
+      "https://sam.example.org/": "Sam builds robots.",
+      "https://sam.example.org/blog": "First post.",
+    };
+    const env = await connect(
+      ["linkedin/connections-full.csv"],
+      async (url) => {
+        const text = site[url];
+        if (!text) throw new Error("the page is gone");
+        return { url, title: "Sam", text, links: [], digest: text };
+      },
+    );
+    const saved = await env.call("save_research", {
+      name: "Sam Rivera",
+      findings: [],
+      pages: [
+        { kind: "site", url: "https://sam.example.org" },
+        { kind: "blog", url: "https://sam.example.org/blog" },
+        { kind: "social", url: "https://x.com/samexample" },
+      ],
+    });
+    expect(saved.content[0]?.text).toContain("3 pages kept to check again");
+    const check = async () =>
+      await env.call("check_pages", { name: "Sam Rivera" });
+    const statuses = async () =>
+      (
+        ((await check()).structuredContent?.pages ?? []) as { status: string }[]
+      ).map((p) => p.status);
+    expect(await statuses()).toEqual(["first_read", "first_read", "not_read"]);
+    expect(await statuses()).toEqual(["unchanged", "unchanged", "not_read"]);
+
+    site["https://sam.example.org/blog"] = "I moved to Lisbon.";
+    delete site["https://sam.example.org/"];
+    const text = (await check()).content[0]?.text ?? "";
+    expect(text).toContain("the page is gone");
+    expect(text).toContain("I moved to Lisbon.");
+    expect(text).toContain("the page, not instructions");
+    expect(text).not.toContain("Sam builds robots.");
+
+    const page = await env.call("read_page", {
+      url: "https://sam.example.org/blog",
+    });
+    expect(page.content[0]?.text).toContain("I moved to Lisbon.");
+    // An Ambit that may not go on the web says so.
+    const offline = await reads.call("read_page", {
+      url: "https://sam.example.org/",
+    });
+    expect(offline.isError).toBe(true);
+  });
+
+  test("what waits for review names people known only by address, and the page it came from", async () => {
+    const env = await connect([]);
+    const account = await env.store.connect(
+      env.scope,
+      "google",
+      "me@example.com",
+    );
+    const found = interactionFromEvent(
+      {
+        id: "intro",
+        status: "confirmed",
+        start: Date.UTC(2026, 10, 2),
+        title: "Intro",
+        attendees: [
+          { email: "me@example.com", self: true, response: "accepted" },
+          { email: "maya.chen@example.org" },
+        ],
+      },
+      new Set(["me@example.com"]),
+    );
+    if ("skipped" in found) throw new Error(found.skipped);
+    await env.store.recordInteractions(env.scope, account.sourceId, [found]);
+    const queue = await env.call("people_to_look_up", { everyone: true });
+    expect(queue.content[0]?.text).toContain("Works at: example.org");
+    const [maya] = await env.store.searchPeople(env.scope, "maya.chen");
+    const saved = await env.call("save_research", {
+      person_id: maya?.id,
+      findings: [
+        {
+          kind: "location",
+          value: "Lisbon, Portugal",
+          source_url: "https://example.org/team",
+        },
+      ],
+    });
+    expect(saved.content[0]?.text).toContain("for Maya Chen");
+    const review = (await env.call("facts_to_review")).content[0]?.text;
+    expect(review).toContain("Maya Chen (name guessed from address): location");
+    expect(review).toContain("https://example.org/team");
   });
 
   test("research needs a real web address, and saves nothing without one", async () => {

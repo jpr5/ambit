@@ -91,6 +91,8 @@ export type PersonView = {
   knows: PersonLink[];
   /** When the AI client last looked them up on the web, whatever it found. */
   lastLookedUp: number | null;
+  /** Their site, blog, code and so on, to check when refreshing. */
+  pages: PersonPage[];
   appearances: {
     source: string;
     format: string;
@@ -110,6 +112,25 @@ export type PersonView = {
   relationship: Relationship;
   createdAt: number;
   updatedAt: number;
+};
+
+/** A page of theirs, or about them, worth checking again. */
+export type PageKind =
+  | "site"
+  | "blog"
+  | "newsletter"
+  | "code"
+  | "talks"
+  | "company_page"
+  | "social";
+
+export type PersonPage = {
+  id: string;
+  kind: PageKind;
+  url: string;
+  /** When Ambit last read it, and what it held then, as a digest. */
+  readAt: number | null;
+  digest: string | null;
 };
 
 export type PersonLink = {
@@ -168,6 +189,9 @@ export type LookupQueue = {
     nextMeeting: number | null;
     lastLookedUp: number | null;
     linkedin: string | null;
+    /** The domain of their work address, when no role says where they work. */
+    workDomain: string | null;
+    pages: PersonPage[];
     /** What was found before, to check rather than find again. */
     found: { kind: FactKind; value: string; asOf: string | null }[];
   })[];
@@ -255,6 +279,8 @@ export type ReviewItem = {
   factId: string;
   personId: string;
   personName: string | null;
+  /** An address of theirs, to tell who it is when there is no name. */
+  personEmail: string | null;
   kind: FactKind;
   value: string;
   status: FactStatus;
@@ -309,6 +335,7 @@ const PERSON_TABLES = [
   "interactions",
   "person_tags",
   "lookups",
+  "person_pages",
 ] as const;
 
 function parseJson<T>(text: unknown): T | null {
@@ -1577,6 +1604,7 @@ export class AmbitStore {
       })),
       knows: await this.links(scope, id),
       lastLookedUp: (await this.lookedUp(scope, id)).get(id) ?? null,
+      pages: await this.pages(scope, id),
       appearances: appearances.map((a) => ({
         source: String(a.label),
         format: String(a.format),
@@ -3106,6 +3134,89 @@ export class AmbitStore {
     });
   }
 
+  /** Pages kept for a person, oldest first. Two merged entries can hold the same one: it shows once. */
+  private async pages(scope: Scope, personId: string): Promise<PersonPage[]> {
+    const rows = await this.db.all<Row>(
+      `SELECT id, kind, url, read_at, digest FROM person_pages
+       WHERE person_id = ? AND removed_at IS NULL AND tenant_id = ? AND owner_id = ? ORDER BY created_at, id`,
+      [personId, scope.tenantId, scope.ownerId],
+    );
+    const byUrl = new Map<string, PersonPage>();
+    for (const r of rows) {
+      const page: PersonPage = {
+        id: String(r.id),
+        kind: r.kind as PageKind,
+        url: String(r.url),
+        readAt: r.read_at === null ? null : Number(r.read_at),
+        digest: (r.digest as string | null) ?? null,
+      };
+      const held = byUrl.get(page.url);
+      if (!held || (page.readAt ?? 0) > (held.readAt ?? 0))
+        byUrl.set(page.url, page);
+    }
+    return [...byUrl.values()];
+  }
+
+  /** Keep pages to check again for a person. One the user removed is not added back. */
+  async savePages(
+    scope: Scope,
+    personId: string,
+    pages: readonly { kind: PageKind; url: string }[],
+  ): Promise<number> {
+    return this.db.transaction(async (tx) => {
+      const id = await this.resolvePersonId(tx, scope, personId);
+      if (!id) throw new Error(`No person ${personId}`);
+      let added = 0;
+      for (const page of pages) {
+        const held = await tx.all(
+          "SELECT id FROM person_pages WHERE person_id = ? AND url = ? AND tenant_id = ? AND owner_id = ? LIMIT 1",
+          [id, page.url, scope.tenantId, scope.ownerId],
+        );
+        if (held.length > 0) continue;
+        await tx.run(
+          "INSERT INTO person_pages (id, tenant_id, owner_id, person_id, origin_person_id, kind, url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          [
+            this.id(),
+            scope.tenantId,
+            scope.ownerId,
+            id,
+            id,
+            page.kind,
+            page.url,
+            this.now(),
+          ],
+        );
+        added++;
+      }
+      return added;
+    });
+  }
+
+  /** Note what a kept page held when it was read, to tell next time whether it changed. */
+  async pageRead(scope: Scope, pageId: string, digest: string): Promise<void> {
+    await this.db.run(
+      "UPDATE person_pages SET read_at = ?, digest = ? WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+      [this.now(), digest, pageId, scope.tenantId, scope.ownerId],
+    );
+  }
+
+  /** Stop checking a page: it is not theirs, or not useful. Research will not add it again. */
+  async removePage(scope: Scope, pageId: string): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const [row] = await tx.all<{ person_id: string; url: string }>(
+        "SELECT person_id, url FROM person_pages WHERE id = ? AND removed_at IS NULL AND tenant_id = ? AND owner_id = ?",
+        [pageId, scope.tenantId, scope.ownerId],
+      );
+      if (!row) return false;
+      await tx.run(
+        "UPDATE person_pages SET removed_at = ? WHERE person_id = ? AND url = ? AND removed_at IS NULL AND tenant_id = ? AND owner_id = ?",
+        [this.now(), row.person_id, row.url, scope.tenantId, scope.ownerId],
+      );
+      await this.event(tx, scope, "page_removed", row.person_id, { pageId });
+      return true;
+    });
+  }
+
   /**
    * Who in a group is due to be looked up on the web: never, or not for `staleDays`. Whoever the user
    * meets soonest comes first, then their closest. Asking again after some are done carries on.
@@ -3188,6 +3299,13 @@ export class AmbitStore {
         lastLookedUp: page.lastLookedUp,
         linkedin:
           page.identifiers.find((i) => i.kind === "linkedin")?.value ?? null,
+        workDomain:
+          page.roles.length > 0
+            ? null
+            : (page.identifiers
+                .map((i) => (i.kind === "email" ? workDomain(i.value) : null))
+                .find((d) => d !== null) ?? null),
+        pages: page.pages,
         found: page.facts
           .filter((f) => f.source.kind === "research")
           .map((f) => ({ kind: f.kind, value: f.value, asOf: f.asOf })),
@@ -3220,7 +3338,8 @@ export class AmbitStore {
   /** Facts waiting for review: captured from conversation, or suggested from elsewhere. Newest first. */
   async factsToReview(scope: Scope, limit = 100): Promise<ReviewItem[]> {
     const rows = await this.db.all<Row>(
-      `SELECT f.id, f.person_id, p.display_name, f.kind, f.value, f.status, f.source_kind, f.source_ref, f.quote, f.as_of, f.created_at
+      `SELECT f.id, f.person_id, p.display_name,
+         (SELECT MIN(i.raw) FROM identifiers i WHERE i.person_id = p.id AND i.kind = 'email') AS email, f.kind, f.value, f.status, f.source_kind, f.source_ref, f.quote, f.as_of, f.created_at
        FROM facts f JOIN people p ON p.id = f.person_id
        WHERE f.tenant_id = ? AND f.owner_id = ? AND f.status IN ('captured', 'suggested')
        ORDER BY f.created_at DESC, f.id DESC LIMIT ?`,
@@ -3230,6 +3349,7 @@ export class AmbitStore {
       factId: String(r.id),
       personId: String(r.person_id),
       personName: (r.display_name as string | null) ?? null,
+      personEmail: (r.email as string | null) ?? null,
       kind: r.kind as FactKind,
       value: String(r.value),
       status: r.status as FactStatus,

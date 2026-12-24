@@ -70,6 +70,12 @@ export function createApi({ store, scope, token, hosts }: ApiOptions) {
       : c.json({ error: "No such link" }, 404),
   );
 
+  api.post("/pages/:id/remove", async (c) =>
+    (await store.removePage(scope, c.req.param("id")))
+      ? c.json({ ok: true })
+      : c.json({ error: "No such page" }, 404),
+  );
+
   api.post("/export", async (c) => {
     const { ids } = await c.req.json<{ ids?: unknown }>();
     if (

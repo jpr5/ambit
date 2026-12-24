@@ -73,9 +73,9 @@ or `AMBIT_DB` points.
 Ambit's MCP server gives your AI client tools to read your network: `search_people`, `get_person`,
 `people_at_company`, `network_summary`, `strongest_relationships`, `reconnect_suggestions`,
 `people_tagged`, `facts_to_review`, `upcoming_meetings`, `meeting_brief`, `people_in_place`,
-`search_knowledge`, `mutual_contacts`, `find_introductions`, `match_guest_list`, `people_to_look_up` and `mail_coverage`. It also gives it a few tools that write, each marked as such
+`search_knowledge`, `mutual_contacts`, `find_introductions`, `match_guest_list`, `people_to_look_up`, `read_page` (one public web page) and `mail_coverage`. It also gives it a few tools that write, each marked as such
 for your client: `remember_fact`, `add_note`, `tag_person`, `set_closeness`, `save_research`,
-`link_people` and `import_contacts`, which only add and
+`check_pages`, `link_people` and `import_contacts`, which only add and
 hold what they add as captured for you to review, and `forget_fact`, which a client should ask you
 about first. With `record_mail_and_meetings` and the `catch_up` prompt, Claude can keep Ambit current
 from your mail and calendar through its own connectors. While it runs, accounts connected to

@@ -10,7 +10,8 @@ own words; the tool it uses is named here, with the command that does the same.
 | Who do I know that knows Sam? | `mutual_contacts` | `ambit mutual Sam` |
 | Who could introduce me to Example Robotics? | `find_introductions` | `ambit intro "Example Robotics"` |
 | Here is the guest list. Who do I know? | `match_guest_list` | `ambit guests list.txt` |
-| Look up everyone I met in the last 3 months | `people_to_look_up`, `save_research` | `ambit lookups --met 3` |
+| Look up everyone I met in the last 3 months | `people_to_look_up`, `read_page`, `save_research` | `ambit lookups --met 3` |
+| What's new with Maya? | `check_pages` | |
 | Maya and Dev worked together | `link_people` | `ambit link <id> <id> worked together` |
 | Import this contacts file | `import_contacts` | `ambit import <file>` |
 
@@ -19,8 +20,13 @@ and **Who do I know at this event?**
 
 ## Who does the looking up
 
-Ambit never goes on the web. Your AI client does the reading, and hands Ambit one sentence at a time
-with the page it came from and, when the page says, the date. Ambit keeps it on the person's page as
+Your AI client does the searching, and decides what is worth keeping. Ambit goes on the web only when
+your client asks it to read a page, with `read_page` or `check_pages`: one public https page at a
+time, signed in to nothing, never an address on your own network, and never LinkedIn, X, Facebook or
+Instagram. Your client can allow those two tools once, rather than ask you about every website. The
+site sees a visit from your computer, as if you had opened the page.
+
+Your client hands Ambit what it found one sentence at a time with the page it came from and, when the page says, the date. Ambit keeps it on the person's page as
 _captured_, waiting for you to confirm or remove. Something you removed is not saved again.
 
 It keeps four kinds of finding: news, a company they are tied to beside their job, where they are, and
@@ -35,6 +41,18 @@ Ask your client to look up a group: people you met in the last few months or wil
 few, everyone you emailed in the last year, a company, a tag, or everyone. `people_to_look_up` hands
 it a batch at a time, whoever you meet soonest first and then your closest. Each person looked up is
 noted, even when nothing certain was found, so asking again carries on where it stopped.
+
+The prompt has a method. Each person is searched for alone, by name and employer; several names in one
+search finds nobody. Two things must match before anything is saved. From there it follows the links
+the person publishes themselves, and stops after five searches and pages. It never works out who is
+behind a nameless account, and does not save from sites that sell contact details.
+
+People's own pages (a site, blog, newsletter, code or talks) are kept with them. When they come up
+again, `check_pages` reads those first and gives back only what changed, which costs far less than
+searching. A page that is not theirs can be removed on the person's page; it is not added again.
+
+Expect gaps. People who write, speak, invest or practise law are usually easy to find. Support, sales
+and operations staff often have nothing public beyond LinkedIn.
 
 Someone comes up again after 90 days, or however long you say. To keep your network fresh, schedule
 the prompt in your client, such as every weekday: each run does one batch and stops. In Claude, look

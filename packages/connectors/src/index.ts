@@ -17,6 +17,13 @@ export {
   type Secrets,
   secretNames,
 } from "./secrets";
+export {
+  isPublicAddress,
+  type Page,
+  PageError,
+  type PageOptions,
+  readPage,
+} from "./page";
 export { googleApi } from "./google/api";
 export {
   type ConnectOptions,

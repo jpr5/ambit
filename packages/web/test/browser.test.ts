@@ -115,6 +115,9 @@ describe.skipIf(!haveBrowser && !process.env.CI)(
         sourceRef: "https://www.example.org/news",
         asOf: "2026-11",
       });
+      await store.savePages(scope, sam?.id ?? "", [
+        { kind: "site", url: "https://sam.example.org/" },
+      ]);
       await store.linkPeople(scope, sam?.id ?? "", ada?.id ?? "", {
         how: "climb together",
         sourceKind: "conversation",
@@ -134,6 +137,14 @@ describe.skipIf(!haveBrowser && !process.env.CI)(
         .getByRole("button", { name: "They don't know Ada Park" })
         .click();
       await mutual.waitFor({ state: "detached" });
+      await page
+        .getByRole("button", {
+          name: "Not their page: https://sam.example.org/",
+        })
+        .click();
+      await page.getByRole("list", { name: "Pages" }).waitFor({
+        state: "detached",
+      });
       await page.goBack();
       await page.getByRole("list", { name: "People" }).waitFor();
     });
