@@ -41,6 +41,48 @@ async function ambit(db: string, ...args: string[]) {
 }
 
 describe("ambit", () => {
+  test("in, find, link, mutual, intro, guests and export --tag", async () => {
+    const db = freshDb();
+    await ambit(db, "import", `${FIXTURES}linkedin/connections-full.csv`);
+    const id = async (name: string) =>
+      (
+        JSON.parse((await ambit(db, "people", name, "--json")).stdout) as {
+          id: string;
+        }[]
+      )[0]?.id ?? "";
+    const [sam, ada] = [await id("Sam Rivera"), await id("Ada Park")];
+    expect((await ambit(db, "in", "Santa Monica, LA")).stdout).toContain(
+      "Nobody is on record as being in Santa Monica, LA.",
+    );
+    expect((await ambit(db, "find", "engineering")).stdout).toContain(
+      "role: VP Engineering",
+    );
+    const linked = await ambit(db, "link", sam, ada, "climb", "together");
+    expect(linked.code).toBe(0);
+    expect((await ambit(db, "mutual", "Sam Rivera")).stdout).toContain(
+      "climb together",
+    );
+    await ambit(db, "pin", ada, "60");
+    expect((await ambit(db, "intro", "Example Robotics")).stdout).toContain(
+      "to Sam Rivera: climb together",
+    );
+    const undo = linked.stdout.trim().split(" ").at(-1) ?? "";
+    expect((await ambit(db, "unlink", undo)).code).toBe(0);
+    expect((await ambit(db, "mutual", sam)).stdout).toContain(
+      "Nothing on record",
+    );
+
+    const list = join(tempDir(), "guests.txt");
+    await Bun.write(list, "Ada Park\nSomeone Else, Elsewhere\n");
+    expect((await ambit(db, "guests", list)).stdout).toContain(
+      "You may know 1 of the 2 on the list.",
+    );
+    await ambit(db, "tag", sam, "robots");
+    const csv = await ambit(db, "export", "--format", "csv", "--tag", "robots");
+    expect(csv.stdout).toContain("Sam Rivera");
+    expect(csv.stdout).not.toContain("Ada Park");
+  }, 30_000);
+
   test("import, then ask: people, person, at", async () => {
     const db = freshDb();
     const imported = await ambit(

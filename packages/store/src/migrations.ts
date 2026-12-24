@@ -237,4 +237,29 @@ CREATE TABLE not_same (
 );
 `,
   },
+  {
+    version: 5,
+    name: "who knows whom, and when a researched fact was true",
+    // Links keep the two people they were recorded for; a merge is followed when they are read, so
+    // a split needs nothing undone here.
+    sql: `
+CREATE TABLE person_links (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  person_a TEXT NOT NULL REFERENCES people (id),
+  person_b TEXT NOT NULL REFERENCES people (id),
+  how TEXT NOT NULL,
+  source_kind TEXT NOT NULL,
+  source_ref TEXT,
+  created_at BIGINT NOT NULL,
+  removed_at BIGINT,
+  UNIQUE (tenant_id, owner_id, person_a, person_b)
+);
+CREATE INDEX person_links_by_a ON person_links (person_a);
+CREATE INDEX person_links_by_b ON person_links (person_b);
+
+ALTER TABLE facts ADD COLUMN as_of TEXT;
+`,
+  },
 ];

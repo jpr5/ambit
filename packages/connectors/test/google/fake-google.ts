@@ -54,6 +54,7 @@ export function fakeGoogle(
   let historyId = 1000;
   let oldestHistory = 0;
   let counter = 0;
+  const quotaNext = new Map<string, number>();
   const failNext = new Map<string, number>();
   const requests: { method: string; path: string; params: URLSearchParams }[] =
     [];
@@ -219,6 +220,16 @@ export function fakeGoogle(
         );
       }
 
+      const over = quotaNext.get(path) ?? 0;
+      if (over > 0) {
+        quotaNext.set(path, over - 1);
+        return apiError(
+          403,
+          "Quota exceeded for quota metric 'Total Query Cost' and limit 'Units per minute per user'",
+          "rateLimitExceeded",
+        );
+      }
+
       if (path === "/gmail/v1/users/me/profile") {
         return json({
           emailAddress: email,
@@ -358,6 +369,10 @@ export function fakeGoogle(
     /** Google drops history older than this. */
     forgetHistory() {
       oldestHistory = historyId + 1;
+    },
+    /** Answer the next `times` calls to `path` as Gmail does over its per-minute quota. */
+    overQuota(path: string, times: number) {
+      quotaNext.set(path, times);
     },
     /** Answer the next `times` calls to `path` with 429. */
     rateLimit(path: string, times = 1) {

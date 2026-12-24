@@ -26,12 +26,16 @@ lives in one SQLite file you own.
 - **Capture** what you tell your AI client about people ("Sam's birthday is March 3"). It is held for
   you to confirm or remove, and a removed fact stays removed. Tag people and add notes.
 - **Brief** you before a meeting: who is coming, how well you know them, what you last talked
-  about, and their birthdays and the like.
+  about, what is new with them, and who else you know that knows them.
+- **Find** who to see in a place, who could introduce you to a company or a person, who knows whom,
+  who you know on an event's guest list, and who could help with something. [How](docs/network.md).
+- **Keep research**: when your AI client looks someone up, what it finds stays on their page with the
+  web page and date it came from, for you to confirm.
 - **Review** what was captured in your browser with `ambit open`: browse people, confirm or remove
   each captured fact in one click (with Undo), tag people, and split a wrong merge. The page is
   served on this computer only, behind a one-time link.
 - **Ask** from the command line, or from Claude and other MCP clients.
-- **Export** to JSON, CSV or vCard, and **back up** daily.
+- **Export** to JSON, CSV or vCard, everyone or only those you choose, and **back up** daily.
 
 ## Get started
 
@@ -67,8 +71,10 @@ or `AMBIT_DB` points.
 
 Ambit's MCP server gives your AI client tools to read your network: `search_people`, `get_person`,
 `people_at_company`, `network_summary`, `strongest_relationships`, `reconnect_suggestions`,
-`people_tagged`, `facts_to_review`, `upcoming_meetings`, `meeting_brief` and `mail_coverage`. It also gives it a few tools that write, each marked as such
-for your client: `remember_fact`, `add_note`, `tag_person` and `set_closeness`, which only add and
+`people_tagged`, `facts_to_review`, `upcoming_meetings`, `meeting_brief`, `people_in_place`,
+`search_knowledge`, `mutual_contacts`, `find_introductions`, `match_guest_list` and `mail_coverage`. It also gives it a few tools that write, each marked as such
+for your client: `remember_fact`, `add_note`, `tag_person`, `set_closeness`, `save_research`,
+`link_people` and `import_contacts`, which only add and
 hold what they add as captured for you to review, and `forget_fact`, which a client should ask you
 about first. With `record_mail_and_meetings` and the `catch_up` prompt, Claude can keep Ambit current
 from your mail and calendar through its own connectors. While it runs, accounts connected to
@@ -110,7 +116,7 @@ Any other MCP client: run `ambit mcp`; it speaks MCP over stdio.
 | --- | --- |
 | v0.1 | File imports, matching people, the store, read-only MCP tools, CLI, export, backups (built) |
 | v0.2 | Gmail and Google Calendar, relationship scores, reconnect suggestions, notes and tags, facts captured from conversation (built) |
-| v0.3 | Meeting briefs, the local view, Microsoft 365 and the Claude desktop extension (built); signed binaries and a first release (next) |
+| v0.3 | Meeting briefs, the local view, Microsoft 365, the Claude desktop extension, and trips, introductions, guest lists and research (built); signed binaries and a first release (next) |
 
 Nothing is released yet: build from source.
 

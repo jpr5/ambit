@@ -77,6 +77,33 @@ export function PeoplePage() {
     queryKey: ["people", query],
     queryFn: () => api.people(query),
   });
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const save = useMutation({
+    mutationFn: () => api.exportCsv([...chosen]),
+    onSuccess: ({ csv }) => {
+      // Excel reads a CSV as UTF-8 only with a byte order mark.
+      const url = URL.createObjectURL(
+        new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "ambit-contacts.csv";
+      link.click();
+      URL.revokeObjectURL(url);
+      setChosen(new Set());
+    },
+  });
+  const shown = people.data ?? [];
+  const allShown = shown.length > 0 && shown.every((p) => chosen.has(p.id));
+  const choose = (ids: string[], on: boolean) =>
+    setChosen((before) => {
+      const next = new Set(before);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
   return (
     <>
       <Heading>People</Heading>
@@ -97,34 +124,147 @@ export function PeoplePage() {
             : "Nobody yet. Start with: ambit import <file>"}
         </p>
       ) : (
-        <ul
-          aria-label="People"
-          className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-white"
-        >
-          {people.data.map((p) => (
-            <li key={p.id}>
-              <Link
-                to="/people/$id"
-                params={{ id: p.id }}
-                className="block px-4 py-3 hover:bg-stone-50"
+        <>
+          <div className="mb-2 flex min-h-8 items-center gap-3 px-4 text-sm">
+            <label className="flex items-center gap-3">
+              <input
+                type="checkbox"
+                checked={allShown}
+                onChange={(e) =>
+                  choose(
+                    shown.map((p) => p.id),
+                    e.target.checked,
+                  )
+                }
+              />
+              Select all shown
+            </label>
+            {chosen.size > 0 ? (
+              <button
+                type="button"
+                className={button}
+                disabled={save.isPending}
+                onClick={() => save.mutate()}
               >
-                <span className="font-medium">
-                  <Name name={p.name} email={p.email} />
-                </span>
-                {p.headline ? (
-                  <span className="text-stone-600"> · {p.headline}</span>
-                ) : null}
-                {p.email ? <span className={quiet}> · {p.email}</span> : null}
-              </Link>
-            </li>
-          ))}
-        </ul>
+                Export {chosen.size} as CSV
+              </button>
+            ) : null}
+            {save.error ? (
+              <span role="alert" className="text-red-700">
+                {save.error.message}
+              </span>
+            ) : null}
+          </div>
+          <ul
+            aria-label="People"
+            className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-white"
+          >
+            {people.data.map((p) => (
+              <li key={p.id} className="flex items-center hover:bg-stone-50">
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${p.name ?? p.email ?? "(no name)"}`}
+                  className="ml-4"
+                  checked={chosen.has(p.id)}
+                  onChange={(e) => choose([p.id], e.target.checked)}
+                />
+                <Link
+                  to="/people/$id"
+                  params={{ id: p.id }}
+                  className="block flex-1 px-3 py-3"
+                >
+                  <span className="font-medium">
+                    <Name name={p.name} email={p.email} />
+                  </span>
+                  {p.headline ? (
+                    <span className="text-stone-600"> · {p.headline}</span>
+                  ) : null}
+                  {p.email ? <span className={quiet}> · {p.email}</span> : null}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </>
   );
 }
 
 // One person
+
+/** When a fact was so, and a link to the page it came from. */
+function Origin({
+  asOf,
+  source,
+}: {
+  asOf: string | null;
+  source: { kind: string; ref: string | null };
+}) {
+  const page =
+    source.kind === "research" && /^https?:/.test(source.ref ?? "")
+      ? source.ref
+      : null;
+  if (!asOf && !page) return null;
+  return (
+    <span className={`${quiet} ml-2`}>
+      {asOf}
+      {asOf && page ? ", " : ""}
+      {page ? (
+        <a
+          href={page}
+          target="_blank"
+          rel="noreferrer"
+          className="underline hover:text-stone-900"
+        >
+          {new URL(page).hostname.replace(/^www\./, "")}
+        </a>
+      ) : null}
+    </span>
+  );
+}
+
+/** Who else you know that knows them, and how Ambit can tell. */
+function Mutual({ id }: { id: string }) {
+  const refresh = useRefresh();
+  const mutual = useQuery({
+    queryKey: ["mutual", id],
+    queryFn: () => api.mutual(id),
+  });
+  const unlink = useMutation({ mutationFn: api.unlink, onSuccess: refresh });
+  if (!mutual.data)
+    return <Loading error={mutual.error} what="who knows them" />;
+  if (mutual.data.length === 0)
+    return <p className={quiet}>Nobody else you know, that Ambit can tell.</p>;
+  return (
+    <ul aria-label="Mutual contacts" className="space-y-2">
+      {mutual.data.map((m) => (
+        <li key={m.person.id} className="flex items-start gap-3">
+          <span className="flex-1">
+            <Link
+              to="/people/$id"
+              params={{ id: m.person.id }}
+              className="font-medium hover:underline"
+            >
+              <Name name={m.person.name} email={m.person.email} />
+            </Link>
+            <span className={quiet}>: {m.why}</span>
+          </span>
+          {m.link ? (
+            <button
+              type="button"
+              className={button}
+              aria-label={`They don't know ${m.person.name ?? "each other"}`}
+              title="Take back that they know each other"
+              onClick={() => m.link && unlink.mutate(m.link.linkId)}
+            >
+              ✕
+            </button>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function Facts({ person }: { person: PersonView }) {
   const refresh = useRefresh();
@@ -147,6 +287,7 @@ function Facts({ person }: { person: PersonView }) {
           <div className="flex-1">
             <span className="text-stone-500">{kindLabel(f.kind)}: </span>
             <span className="whitespace-pre-line">{f.value}</span>
+            <Origin asOf={f.asOf} source={f.source} />
             {f.status !== "confirmed" ? (
               <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">
                 {f.status}
@@ -320,6 +461,9 @@ export function PersonPage({ id }: { id: string }) {
       <Card title="What you know">
         <Facts person={p} />
       </Card>
+      <Card title="Who else knows them">
+        <Mutual id={p.id} />
+      </Card>
       <Card title="Where this came from">
         <ul className="space-y-1 text-sm text-stone-600">
           {p.appearances.map((a) => (
@@ -389,12 +533,15 @@ function ReviewRow({ item }: { item: ReviewItem }) {
         <p>
           <span className="text-stone-500">{kindLabel(item.kind)}: </span>
           <span className="whitespace-pre-line">{item.value}</span>
+          <Origin asOf={item.asOf} source={item.source} />
         </p>
         <p className={quiet}>
           {item.quote ? `From "${item.quote}", ` : ""}
           {item.source.kind === "conversation"
             ? "captured in conversation"
-            : item.source.kind}{" "}
+            : item.source.kind === "research"
+              ? "found on the web"
+              : item.source.kind}{" "}
           on {day(item.createdAt)}
         </p>
       </div>
@@ -424,8 +571,8 @@ export function ReviewPage() {
     <>
       <Heading>To review</Heading>
       <p className={`${quiet} mb-6`}>
-        What your AI client saved from conversations. Confirm what's right;
-        remove what isn't, and it won't be saved again.
+        What your AI client saved from conversations and the web. Confirm what's
+        right; remove what isn't, and it won't be saved again.
       </p>
       {!review.data ? (
         <Loading error={review.error} what="what to review" />

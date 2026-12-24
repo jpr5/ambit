@@ -1,3 +1,4 @@
+export { mutualLine, NETWORK_PROMPTS, parseGuests } from "./network";
 export { createServer, type ServerInfo, serveStdio } from "./server";
 export {
   briefText,

@@ -23,154 +23,29 @@ import type {
   UpcomingMeeting,
 } from "@ambit/store";
 import { z } from "zod";
+import { mutualLine, NETWORK_TOOLS } from "./network";
+import {
+  type ToolContext,
+  type ToolResult,
+  type Tool,
+  READ_ONLY,
+  ADDS,
+  REMOVES,
+  day,
+  ToolInputError,
+  text,
+  limit,
+  nameText,
+  firstEmail,
+  domainFromEmail,
+  withGuess,
+  summaryLine,
+  list,
+  onePerson,
+  PERSON_INPUT,
+  plain,
+} from "./shared";
 import { VIA_CLAUDE_TOOLS } from "./via-claude";
-
-export type ToolContext = { store: AmbitStore; scope: Scope };
-
-export type ToolResult = {
-  content: { type: "text"; text: string }[];
-  structuredContent?: Record<string, unknown>;
-  isError?: boolean;
-};
-
-export type Tool = {
-  name: string;
-  title: string;
-  description: string;
-  /** Checked by the MCP SDK before `call` runs; listed to clients as JSON Schema. */
-  inputSchema: z.ZodObject;
-  annotations: Record<string, unknown>;
-  call(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
-};
-
-const READ_ONLY = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-};
-/** Adds to the network; nothing is lost, and the person can undo it. */
-const ADDS = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-};
-/** Takes something away. Reversible, but a client should ask first. */
-const REMOVES = {
-  readOnlyHint: false,
-  destructiveHint: true,
-  idempotentHint: true,
-  openWorldHint: false,
-};
-
-const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-
-export class ToolInputError extends Error {}
-
-function text(value: unknown, name: string, required: true): string;
-function text(
-  value: unknown,
-  name: string,
-  required: false,
-): string | undefined;
-function text(
-  value: unknown,
-  name: string,
-  required: boolean,
-): string | undefined {
-  if (value === undefined || value === null || value === "") {
-    if (required) throw new ToolInputError(`"${name}" is required`);
-    return undefined;
-  }
-  if (typeof value !== "string")
-    throw new ToolInputError(`"${name}" must be text`);
-  return value;
-}
-
-function limit(value: unknown, fallback: number): number {
-  if (value === undefined) return fallback;
-  if (
-    typeof value !== "number" ||
-    !Number.isInteger(value) ||
-    value < 1 ||
-    value > 100
-  ) {
-    throw new ToolInputError('"limit" must be a whole number from 1 to 100');
-  }
-  return value;
-}
-
-/** A person's name for the model to read; a name guessed from their address says so. */
-function nameText(
-  name: string | null,
-  email: string | null | undefined,
-  fallback = "(no name)",
-): string {
-  const shown = shownName(name, email);
-  if (!shown) return fallback;
-  return shown.guessed
-    ? `${shown.name} (name guessed from address)`
-    : shown.name;
-}
-
-const firstEmail = (p: PersonView) =>
-  p.identifiers.find((i) => i.kind === "email")?.raw ?? null;
-
-/** Where someone's work email says they work, for a person with no role on record. */
-function domainFromEmail(p: PersonView): string | null {
-  for (const i of p.identifiers) {
-    const domain = i.kind === "email" ? workDomain(i.value) : null;
-    if (domain) return domain;
-  }
-  return null;
-}
-
-/** A person as structured content, with a guessed name beside a missing one. */
-function withGuess<T extends { name: string | null; email?: string | null }>(
-  p: T,
-  email: string | null | undefined = p.email,
-): T & { guessedName?: string } {
-  const shown = shownName(p.name, email);
-  return shown?.guessed ? { ...p, guessedName: shown.name } : p;
-}
-
-/** Structured content, with every person in a "people" list given their guessed name. */
-function guessed(structured: Record<string, unknown>): Record<string, unknown> {
-  const people = structured.people;
-  if (!Array.isArray(people)) return structured;
-  return {
-    ...structured,
-    people: people.map((p) =>
-      p && typeof p === "object" && "name" in p ? withGuess(p) : p,
-    ),
-  };
-}
-
-function summaryLine(p: PersonSummary): string {
-  return (
-    [
-      nameText(p.name, p.email),
-      p.headline,
-      p.email,
-      p.colleague ? "colleague" : null,
-    ]
-      .filter(Boolean)
-      .join(" · ") + ` [id ${p.id}]`
-  );
-}
-
-function list(people: PersonSummary[], empty: string): ToolResult {
-  return {
-    content: [
-      {
-        type: "text",
-        text: people.length === 0 ? empty : people.map(summaryLine).join("\n"),
-      },
-    ],
-    structuredContent: { people: people.map((p) => withGuess(p)) },
-  };
-}
 
 export function describeReason(
   reason: MatchReason | { by: "by_hand" },
@@ -192,6 +67,25 @@ export function describeReason(
 }
 
 /** A person's page as text: who they are, how you know them, and where each thing came from. */
+/** When a fact was so and the page it came from, for one found on the web. */
+function origin(fact: PersonView["facts"][number]): string {
+  const parts = [
+    ...(fact.asOf ? [fact.asOf] : []),
+    ...(fact.source.kind === "research" && fact.source.ref
+      ? [fact.source.ref]
+      : []),
+  ];
+  return parts.length > 0 ? ` [${parts.join(", ")}]` : "";
+}
+
+/** When someone was last looked up on the web, or null. */
+function lastResearched(p: PersonView): number | null {
+  const times = p.facts
+    .filter((f) => f.source.kind === "research")
+    .map((f) => f.createdAt);
+  return times.length > 0 ? Math.max(...times) : null;
+}
+
 export function personText(p: PersonView): string {
   const lines = [`${nameText(p.name, firstEmail(p))} [id ${p.id}]`];
   for (const role of p.roles)
@@ -212,8 +106,14 @@ export function personText(p: PersonView): string {
     const pending =
       fact.status === "confirmed" ? "" : ` (${fact.status}, not yet confirmed)`;
     const label = `${fact.kind[0]?.toUpperCase()}${fact.kind.slice(1).replace("_", " ")}`;
-    lines.push(`${label}: ${fact.value.replaceAll("\n", "\n  ")}${pending}`);
+    lines.push(
+      `${label}: ${fact.value.replaceAll("\n", "\n  ")}${origin(fact)}${pending}`,
+    );
   }
+  for (const link of p.knows)
+    lines.push(
+      `Knows: ${summaryLine(link.person)}: ${link.how}${link.source.kind === "research" && link.source.ref ? ` [${link.source.ref}]` : ""}`,
+    );
   const knownSince = p.appearances.find((a) => a.knownSince)?.knownSince;
   if (knownSince) lines.push(`Connected on LinkedIn: ${knownSince}`);
   if (p.appearances.length > 0) {
@@ -282,8 +182,17 @@ function attendeeText(a: BriefAttendee): string {
   for (const fact of p.facts) {
     const pending = fact.status === "confirmed" ? "" : " (not yet confirmed)";
     lines.push(
-      `  ${fact.kind.replace("_", " ")}: ${fact.value.replaceAll("\n", " ")}${pending}`,
+      `  ${fact.kind.replace("_", " ")}: ${fact.value.replaceAll("\n", " ")}${origin(fact)}${pending}`,
     );
+  }
+  if (!p.colleague) {
+    const looked = lastResearched(p);
+    lines.push(
+      looked === null
+        ? "  Never looked up on the web."
+        : `  Last looked up on the web ${day(looked)}.`,
+    );
+    for (const m of a.mutual) lines.push(`  Also known by: ${mutualLine(m)}`);
   }
   if (p.tags.length > 0) lines.push(`  Tags: ${p.tags.join(", ")}`);
   for (const same of p.possiblySame)
@@ -313,57 +222,6 @@ function relationshipLines(r: Relationship): string[] {
   return lines;
 }
 
-/** One person from an id, or a name that fits exactly one person. Anything else is a question back. */
-async function onePerson(
-  args: Record<string, unknown>,
-  { store, scope }: ToolContext,
-): Promise<{ id: string; name: string | null } | ToolResult> {
-  const id = text(args.person_id, "person_id", false);
-  const name = text(args.name, "name", false);
-  if (id) {
-    const person = await store.getPerson(scope, id);
-    if (!person)
-      return {
-        content: [{ type: "text", text: `No person with id ${id}.` }],
-        isError: true,
-      };
-    return { id: person.id, name: person.name };
-  }
-  if (!name) throw new ToolInputError('Give "person_id" or "name"');
-  const found = await store.searchPeople(scope, name, 10);
-  if (found.length === 1 && found[0])
-    return { id: found[0].id, name: found[0].name };
-  if (found.length === 0) {
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Nobody in the network is called "${name}". Nothing was saved.`,
-        },
-      ],
-      isError: true,
-    };
-  }
-  const result = list(found, "");
-  result.content.unshift({
-    type: "text",
-    text: `Several people match "${name}"; nothing was saved. Ask which one, then call again with their person_id:`,
-  });
-  result.isError = true;
-  return result;
-}
-
-const PERSON_INPUT = {
-  person_id: z
-    .string()
-    .optional()
-    .describe("The id from search_people. Preferred."),
-  name: z
-    .string()
-    .optional()
-    .describe("A name, when there is no id. Must fit exactly one person."),
-};
-
 /** What remember_fact takes: every kind but a note, which add_note writes. */
 const CAPTURE_KINDS = FACT_KINDS.filter((k) => k !== "note") as [
   FactKind,
@@ -376,14 +234,6 @@ function kindOf(value: unknown): FactKind {
     throw new ToolInputError(`"kind" must be one of ${FACT_KINDS.join(", ")}`);
   return kind;
 }
-
-const plain = (
-  line: string,
-  structured?: Record<string, unknown>,
-): ToolResult => ({
-  content: [{ type: "text", text: line }],
-  ...(structured ? { structuredContent: guessed(structured) } : {}),
-});
 
 async function capture(
   ctx: ToolContext,
@@ -754,7 +604,7 @@ export const TOOLS: Tool[] = [
     name: "meeting_brief",
     title: "Brief for a meeting",
     description:
-      "What the user should know before a meeting: each person coming, their role, how strong the relationship is and why, what they last wrote or met about, and facts such as birthdays. The next meeting unless a meeting_id from upcoming_meetings is given.",
+      "What the user should know before a meeting: each person coming, their role, how strong the relationship is and why, what they last wrote or met about, what is saved about them, and who else in the network knows them. The next meeting unless a meeting_id from upcoming_meetings is given.",
     inputSchema: z.strictObject({
       meeting_id: z
         .string()
@@ -926,5 +776,9 @@ export const TOOLS: Tool[] = [
   },
 ];
 
+export { type Tool, type ToolContext, ToolInputError, type ToolResult };
+
+// Places, introductions, guest lists, research.
+TOOLS.push(...NETWORK_TOOLS);
 // Mail and calendar read through the AI client's own connectors.
 TOOLS.push(...VIA_CLAUDE_TOOLS);

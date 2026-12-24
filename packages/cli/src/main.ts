@@ -5,6 +5,7 @@
  * only the protocol on stdout.
  */
 import { mkdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -25,6 +26,8 @@ import { type Scope, shownName } from "@ambit/core";
 import {
   briefText,
   describeReason,
+  mutualLine,
+  parseGuests,
   personText,
   serveStdio,
   when,
@@ -57,14 +60,21 @@ Commands:
   people [query]               List everyone, or search by name, email, phone, profile or company.
   person <id or name>          Everything about one person, and where each detail came from.
   at <company>                 People who work or worked at a company.
+  in <place>, <place>...       People in a place, closest first. Name nearby places too.
+  find <phrase>, <phrase>...   People by what you know about them: notes, research, titles, tags,
+                               and what you wrote or met about.
+  mutual <person>              Who else you know that knows someone, and how Ambit can tell.
+  intro <company or person>    Who you know there, and who could introduce you.
+  guests <file>                Who you know on a guest list: one person a line, "Name, company".
+  link <id> <id> <how>         Two people know each other. unlink <link-id> takes it back.
   merges                       Merges in place, newest first, with why each happened.
   rematch                      Match people again with today's rules, after upgrading Ambit.
   duplicates                   Entries that may be one person (a nickname, a middle initial).
   not-same <id> <id>           Two entries are two people: stop suggesting them as one.
   merge <keep-id> <other-id>   Merge two people by hand.
   split <merge-id>             Undo a merge.
-  export [--format F] [--out FILE]
-                               Everyone, as json (default), csv or vcard.
+  export [--format F] [--out FILE] [--tag TAG]
+                               Everyone, or everyone with a tag, as json (default), csv or vcard.
   backup                       Save today's backup beside the database; the newest 7 are kept.
   restore <backup-file>        Put a backup back. The current database is saved first.
   top                          Your strongest relationships, from mail and meetings, with why.
@@ -106,8 +116,8 @@ Commands:
 
 Options:
   --db <path>     The database file. Default: AMBIT_DB, or your system's app data folder.
-  --json          Machine-readable output for people, person, at, merges, top, reconnect, facts,
-                  meetings and brief.
+  --json          Machine-readable output for people, person, at, in, find, mutual, intro, guests,
+                  merges, top, reconnect, facts, meetings and brief.
   -h, --help      This help.
   -v, --version   The version.
 `;
@@ -135,6 +145,27 @@ function summaryLine(p: PersonSummary): string {
       .filter(Boolean)
       .join(" · ") + `  ${p.id}`
   );
+}
+
+/** Phrases from the command line: commas separate them, spaces do not. */
+const phrases = (args: string[]) =>
+  args
+    .join(" ")
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+/** The most a contacts file may weigh: no address book comes near it. */
+const MAX_CONTACT_FILE = 100_000_000;
+
+/** A contacts file the user named to their AI client. */
+async function readContactFile(path: string) {
+  const full = path.replace(/^~(?=[/\\])/, homedir());
+  const file = Bun.file(full);
+  if (!(await file.exists())) throw new Error(`there is no file at ${path}`);
+  if (file.size > MAX_CONTACT_FILE)
+    throw new Error(`${path} is too large to be a contacts file`);
+  return { label: basename(full), text: await file.text() };
 }
 
 async function openStore(path: string) {
@@ -294,6 +325,7 @@ export async function run(
       json: { type: "boolean", default: false },
       format: { type: "string" },
       out: { type: "string" },
+      tag: { type: "string" },
       "client-file": { type: "string" },
       "client-id": { type: "string" },
       account: { type: "string" },
@@ -432,6 +464,133 @@ export async function run(
               : "Nobody yet. Start with: ambit import <file>",
           );
         else for (const p of people) print(summaryLine(p));
+        return 0;
+      }
+      case "in": {
+        const places = phrases(args);
+        if (places.length === 0) throw new UsageError("Name a place.");
+        const found = await store.peopleIn(scope, places);
+        if (values.json) print(JSON.stringify(found, null, 2));
+        else {
+          if (found.people.length === 0)
+            print(`Nobody is on record as being in ${places.join(", ")}.`);
+          for (const p of found.people)
+            print(
+              `${String(p.score).padStart(3)}  ${summaryLine(p)}\n     ${p.location}`,
+            );
+          if (found.notLocated.length > 0)
+            print(
+              `Ambit knows where ${found.located} ${found.located === 1 ? "person is" : "people are"}. Ask your AI client to look up the rest.`,
+            );
+        }
+        return 0;
+      }
+      case "find": {
+        const wanted = phrases(args);
+        if (wanted.length === 0) throw new UsageError("Say what to look for.");
+        const found = await store.searchKnowledge(scope, wanted);
+        if (values.json) print(JSON.stringify(found, null, 2));
+        else if (found.length === 0)
+          print(`Nothing known about anyone mentions ${wanted.join(", ")}.`);
+        else
+          for (const f of found) {
+            print(`${String(f.score).padStart(3)}  ${summaryLine(f.person)}`);
+            for (const m of f.matches)
+              print(
+                `     ${m.what}: ${m.text}${m.asOf ? ` (${m.asOf})` : ""}${m.source ? ` ${m.source}` : ""}`,
+              );
+          }
+        return 0;
+      }
+      case "mutual": {
+        const person = await onePerson(store, scope, args.join(" "));
+        if (!person) return 1;
+        const mutual = await store.mutualContacts(scope, person.id);
+        if (values.json) print(JSON.stringify(mutual, null, 2));
+        else if (mutual.length === 0)
+          print("Nothing on record shows anyone else you know knowing them.");
+        else for (const m of mutual) print(mutualLine(m));
+        return 0;
+      }
+      case "intro": {
+        const query = args.join(" ");
+        if (query === "") throw new UsageError("Name a company or a person.");
+        const byId = await store.getPerson(scope, query);
+        const atCompany = byId ? [] : await store.peopleAt(scope, query, 1);
+        const target =
+          byId || atCompany.length === 0
+            ? await onePerson(store, scope, query)
+            : null;
+        if (!target && atCompany.length === 0) return 1;
+        const found = await store.introductions(
+          scope,
+          target ? { personId: target.id } : { company: query },
+        );
+        if (values.json) print(JSON.stringify(found, null, 2));
+        else {
+          if (!target)
+            for (const p of found.direct.slice(0, 25))
+              print(`${String(p.score).padStart(3)}  ${summaryLine(p)}`);
+          print(
+            found.through.length === 0
+              ? "Nobody on record could introduce you."
+              : "Could introduce you:",
+          );
+          for (const t of found.through)
+            print(
+              `${String(t.score).padStart(3)}  ${summaryLine(t.person)}\n     to ${nameText(t.to.name, t.to.email)}: ${t.why}`,
+            );
+        }
+        return 0;
+      }
+      case "guests": {
+        const [file] = args;
+        if (!file) throw new UsageError("Name the file with the guest list.");
+        const handle = Bun.file(file);
+        if (!(await handle.exists()))
+          throw new UsageError(`No file at ${file}`);
+        const guests = await store.matchGuests(
+          scope,
+          parseGuests(await handle.text()),
+        );
+        if (values.json) print(JSON.stringify(guests, null, 2));
+        else {
+          const known = guests.filter((g) => g.status !== "not_found");
+          for (const g of known) {
+            print(
+              `${g.given.name ?? g.given.email}: ${g.status === "known" ? "" : "maybe, "}${g.why}`,
+            );
+            for (const p of g.people)
+              print(
+                `  ${String(p.score).padStart(3)}  ${summaryLine(p)}${p.goneQuiet ? `\n       ${p.goneQuiet}` : ""}`,
+              );
+          }
+          print(
+            `You may know ${known.length} of the ${guests.length} on the list.`,
+          );
+        }
+        return 0;
+      }
+      case "link": {
+        const [a, b, ...how] = args;
+        if (!a || !b || how.length === 0)
+          throw new UsageError(
+            "Usage: ambit link <id> <id> <how they know each other>",
+          );
+        const { linkId } = await store.linkPeople(scope, a, b, {
+          how: how.join(" "),
+          sourceKind: "manual",
+        });
+        print(`Noted. Undo with: ambit unlink ${linkId}`);
+        return 0;
+      }
+      case "unlink": {
+        const [linkId] = args;
+        if (!linkId || !(await store.unlinkPeople(scope, linkId)))
+          throw new UsageError(
+            "Give the link's id (see: ambit person <name> --json).",
+          );
+        print("Taken back.");
         return 0;
       }
       case "person": {
@@ -767,7 +926,15 @@ export async function run(
         const format = (values.format ?? "json") as ExportFormat;
         if (!["json", "csv", "vcard"].includes(format))
           throw new UsageError("--format is json, csv or vcard.");
-        const text = exportPeople(await store.allPeople(scope), format);
+        const text = exportPeople(
+          values.tag
+            ? await store.peopleById(
+                scope,
+                (await store.peopleTagged(scope, values.tag)).map((p) => p.id),
+              )
+            : await store.allPeople(scope),
+          format,
+        );
         if (values.out) {
           await Bun.write(values.out, text);
           print(`Wrote ${values.out}.`);
@@ -811,7 +978,7 @@ export async function run(
           timer = setInterval(tick, 30 * 60_000);
         }
         await serveStdio(
-          { store, scope },
+          { store, scope, readContactFile },
           { name: "ambit", version: pkg.version },
         );
         if (timer) clearInterval(timer);

@@ -3,6 +3,7 @@
  * fragment (`#token=…`), is kept for this tab only, and is taken out of the address bar at once.
  */
 import type {
+  MutualContact,
   PersonSummary,
   PersonView,
   ReviewItem,
@@ -83,6 +84,12 @@ export const api = {
     call<PersonSummary[]>("GET", `/people?q=${encodeURIComponent(q)}`),
   person: (id: string) =>
     call<PersonView>("GET", `/people/${encodeURIComponent(id)}`),
+  mutual: (id: string) =>
+    call<MutualContact[]>("GET", `/people/${encodeURIComponent(id)}/mutual`),
+  unlink: (id: string) =>
+    call("POST", `/links/${encodeURIComponent(id)}/remove`, {}),
+  exportCsv: (ids: string[]) =>
+    call<{ csv: string }>("POST", "/export", { ids }),
   review: () => call<ReviewItem[]>("GET", "/review"),
   fact: (id: string, action: "confirm" | "remove" | "restore") =>
     call<{ ok: true }>(

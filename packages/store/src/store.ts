@@ -39,6 +39,14 @@ import {
   type RecordKeys,
   namesToMatch,
   nameLikeness,
+  explainShared,
+  mentions,
+  namesPlace,
+  normalizeAsOf,
+  normalizeEmail,
+  type SharedContact,
+  type SharedEvent,
+  sharedContacts,
 } from "@ambit/core";
 import { type ContactFileFormat, importContactFile } from "@ambit/importers";
 import type { SqlDriver } from "./driver";
@@ -47,7 +55,8 @@ import { MIGRATIONS } from "./migrations";
 export type StoreOptions = { now?: Clock; random?: RandomBytes };
 
 export type FactStatus = "confirmed" | "captured" | "suggested" | "removed";
-export type FactSourceKind = "import" | "conversation" | "manual";
+/** `research` is a web page about the person; the fact's source ref is its address. */
+export type FactSourceKind = "import" | "conversation" | "manual" | "research";
 
 export type PersonSummary = {
   id: string;
@@ -73,8 +82,12 @@ export type PersonView = {
     status: FactStatus;
     source: { kind: FactSourceKind; ref: string | null };
     quote: string | null;
+    /** When the source says it was so: 2026, 2026-11 or 2026-11-04. */
+    asOf: string | null;
     createdAt: number;
   }[];
+  /** People they know, as the user said or a page showed. */
+  knows: PersonLink[];
   appearances: {
     source: string;
     format: string;
@@ -94,6 +107,51 @@ export type PersonView = {
   relationship: Relationship;
   createdAt: number;
   updatedAt: number;
+};
+
+export type PersonLink = {
+  linkId: string;
+  person: PersonSummary;
+  how: string;
+  source: { kind: FactSourceKind; ref: string | null };
+};
+
+/** Someone who knows a person, and how Ambit can tell. */
+export type MutualContact = {
+  person: PersonSummary;
+  /** The user's own score with them. */
+  score: number;
+  link: PersonLink | null;
+  shared: { meetings: number; emails: number; last: number } | null;
+  why: string;
+};
+
+export type Introduction = MutualContact & {
+  /** Who they could introduce the user to. */
+  to: PersonSummary;
+};
+
+export type Found = {
+  person: PersonSummary;
+  score: number;
+  matches: {
+    what: string;
+    text: string;
+    source: string | null;
+    asOf: string | null;
+  }[];
+};
+
+export type GuestMatch = {
+  given: { name?: string; email?: string; company?: string };
+  /** `check` is someone who fits only partly: a nickname, or another company on record. */
+  status: "known" | "check" | "several" | "not_found";
+  people: (PersonSummary & {
+    score: number;
+    lastContact: number | null;
+    goneQuiet: string | null;
+  })[];
+  why: string | null;
 };
 
 export type Closeness = "close" | "distant" | "do_not_suggest";
@@ -154,6 +212,8 @@ export type BriefAttendee = {
     direction: string;
     subject: string | null;
   }[];
+  /** Who else in the network knows them, not counting others in the meeting. Closest first. */
+  mutual: MutualContact[];
 };
 
 export type MeetingBrief = Omit<UpcomingMeeting, "people"> & {
@@ -169,6 +229,7 @@ export type ReviewItem = {
   status: FactStatus;
   source: { kind: FactSourceKind; ref: string | null };
   quote: string | null;
+  asOf: string | null;
   createdAt: number;
 };
 
@@ -1040,6 +1101,7 @@ export class AmbitStore {
       sourceKind: FactSourceKind;
       sourceRef: string | null;
       quote: string | null;
+      asOf?: string | null;
     },
   ): Promise<AddFactResult> {
     const value = normalizeFactValue(fact.kind, fact.value);
@@ -1068,8 +1130,8 @@ export class AmbitStore {
     }
     const id = this.id();
     await tx.run(
-      `INSERT INTO facts (id, tenant_id, owner_id, person_id, origin_person_id, kind, value, key, status, source_kind, source_ref, quote, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO facts (id, tenant_id, owner_id, person_id, origin_person_id, kind, value, key, status, source_kind, source_ref, quote, as_of, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         scope.tenantId,
@@ -1083,6 +1145,7 @@ export class AmbitStore {
         fact.sourceKind,
         fact.sourceRef,
         fact.quote,
+        fact.asOf ?? null,
         this.now(),
       ],
     );
@@ -1103,8 +1166,12 @@ export class AmbitStore {
       sourceKind: FactSourceKind;
       sourceRef?: string | null;
       quote?: string | null;
+      /** When the source says it was so: a year, month or day. */
+      asOf?: string | null;
     },
   ): Promise<AddFactResult> {
+    const asOf = fact.asOf ? normalizeAsOf(fact.asOf) : null;
+    if (fact.asOf && asOf === null) return { status: "invalid" };
     return this.db.transaction(async (tx) => {
       const live = await this.resolvePersonId(tx, scope, personId);
       if (!live) throw new Error(`No person ${personId}`);
@@ -1115,6 +1182,7 @@ export class AmbitStore {
         sourceKind: fact.sourceKind,
         sourceRef: fact.sourceRef ?? null,
         quote: fact.quote ?? null,
+        asOf,
       });
       if (result.status === "added") {
         await this.event(tx, scope, "fact_added", live, {
@@ -1422,7 +1490,7 @@ export class AmbitStore {
       [id, ...s],
     );
     const facts = await this.db.all<Row>(
-      `SELECT id, kind, value, status, source_kind, source_ref, quote, created_at FROM facts
+      `SELECT id, kind, value, status, source_kind, source_ref, quote, as_of, created_at FROM facts
        WHERE person_id = ? AND status <> 'removed' AND tenant_id = ? AND owner_id = ? ORDER BY created_at, id`,
       [id, ...s],
     );
@@ -1472,8 +1540,10 @@ export class AmbitStore {
           ref: (f.source_ref as string | null) ?? null,
         },
         quote: (f.quote as string | null) ?? null,
+        asOf: (f.as_of as string | null) ?? null,
         createdAt: Number(f.created_at),
       })),
+      knows: await this.links(scope, id),
       appearances: appearances.map((a) => ({
         source: String(a.label),
         format: String(a.format),
@@ -1632,6 +1702,54 @@ export class AmbitStore {
     return dropped;
   }
 
+  /**
+   * Move the mail of an export of this account to the account's own sync, so the sync reads only what
+   * is newer. Returns when the export's mail ends, or null when there is no export, or it starts well
+   * after `from` and so may leave out older mail.
+   */
+  async adoptExport(
+    scope: Scope,
+    connection: Connection,
+    from: number,
+  ): Promise<number | null> {
+    const copy = (await this.connections(scope)).find(
+      (c) =>
+        c.account === connection.account &&
+        c.provider === "takeout" &&
+        c.status !== "disconnected",
+    );
+    if (!copy) return null;
+    const { email } = await this.interactionCoverage(scope, copy.sourceId);
+    if (
+      email.earliest === null ||
+      email.latest === null ||
+      email.earliest > from + 45 * 86_400_000
+    )
+      return null;
+    const s = [scope.tenantId, scope.ownerId];
+    await this.db.transaction(async (tx) => {
+      // What the sync has read itself stays; the export's record of the same message goes.
+      await tx.run(
+        `DELETE FROM interactions WHERE source_id = ? AND kind = 'email' AND tenant_id = ? AND owner_id = ?
+           AND external_id IN (SELECT external_id FROM interactions WHERE source_id = ? AND tenant_id = ? AND owner_id = ?)`,
+        [copy.sourceId, ...s, connection.sourceId, ...s],
+      );
+      await tx.run(
+        "UPDATE interactions SET source_id = ? WHERE source_id = ? AND kind = 'email' AND tenant_id = ? AND owner_id = ?",
+        [connection.sourceId, copy.sourceId, ...s],
+      );
+      await tx.run(
+        `UPDATE appearances SET source_id = ? WHERE source_id = ? AND tenant_id = ? AND owner_id = ?
+           AND person_id NOT IN (SELECT person_id FROM appearances WHERE source_id = ? AND tenant_id = ? AND owner_id = ?)`,
+        [connection.sourceId, copy.sourceId, ...s, connection.sourceId, ...s],
+      );
+      await this.event(tx, scope, "export_adopted", connection.id, {
+        from: copy.id,
+      });
+    });
+    return email.latest;
+  }
+
   /** Save where a sync got to, and how it went. */
   async updateConnection(
     scope: Scope,
@@ -1778,21 +1896,21 @@ export class AmbitStore {
     });
   }
 
-  /** Which of these ids from a source are already recorded, so a sync can skip fetching them again. */
+  /** Which of these ids from a source are already recorded, and when each was, so a sync can skip fetching them again. */
   async recordedExternalIds(
     scope: Scope,
     sourceId: string,
     externalIds: readonly string[],
-  ): Promise<Set<string>> {
-    const known = new Set<string>();
+  ): Promise<Map<string, number>> {
+    const known = new Map<string, number>();
     for (let i = 0; i < externalIds.length; i += 500) {
       const chunk = externalIds.slice(i, i + 500);
-      const rows = await this.db.all<{ external_id: string }>(
-        `SELECT DISTINCT external_id FROM interactions WHERE source_id = ? AND tenant_id = ? AND owner_id = ?
+      const rows = await this.db.all<{ external_id: string; at: number }>(
+        `SELECT DISTINCT external_id, at FROM interactions WHERE source_id = ? AND tenant_id = ? AND owner_id = ?
            AND external_id IN (${chunk.map(() => "?").join(", ")})`,
         [sourceId, scope.tenantId, scope.ownerId, ...chunk],
       );
-      for (const row of rows) known.add(row.external_id);
+      for (const row of rows) known.set(row.external_id, Number(row.at));
     }
     return known;
   }
@@ -2277,6 +2395,7 @@ export class AmbitStore {
       ? meetings.find((m) => m.id === meetingId)
       : meetings[0];
     if (!meeting) return null;
+    const coming = new Set(meeting.people.map((p) => p.id));
     const attendees: BriefAttendee[] = [];
     for (const summary of meeting.people) {
       const person = await this.getPerson(scope, summary.id);
@@ -2296,10 +2415,637 @@ export class AmbitStore {
         person,
         lastContact: recent[0] ? Number(recent[0].at) : null,
         recent: recent.map((r) => ({ ...r, at: Number(r.at) })),
+        mutual: (await this.mutualContacts(scope, person.id, 20, now))
+          .filter((m) => !coming.has(m.person.id))
+          .slice(0, 5),
       });
     }
     const { people: _people, ...rest } = meeting;
     return { ...rest, attendees };
+  }
+
+  // Who knows whom, and finding people by what is known about them.
+
+  /** The two people of a link, as they are now: whoever they were merged into. */
+  private async links(scope: Scope, personId: string): Promise<PersonLink[]> {
+    const rows = await this.db.all<Row>(
+      `SELECT l.id, l.how, l.source_kind, l.source_ref,
+              COALESCE(a.merged_into, a.id) AS a, COALESCE(b.merged_into, b.id) AS b
+       FROM person_links l JOIN people a ON a.id = l.person_a JOIN people b ON b.id = l.person_b
+       WHERE l.tenant_id = ? AND l.owner_id = ? AND l.removed_at IS NULL
+         AND (COALESCE(a.merged_into, a.id) = ? OR COALESCE(b.merged_into, b.id) = ?)
+       ORDER BY l.created_at, l.id`,
+      [scope.tenantId, scope.ownerId, personId, personId],
+    );
+    // A link whose two people turned out to be one says nothing.
+    const real = rows.filter((r) => r.a !== r.b);
+    const other = (r: Row) => String(r.a === personId ? r.b : r.a);
+    const people = await this.summaries(scope, [...new Set(real.map(other))]);
+    return real.flatMap((r) => {
+      const person = people.find((p) => p.id === other(r));
+      return person
+        ? [
+            {
+              linkId: String(r.id),
+              person,
+              how: String(r.how),
+              source: {
+                kind: r.source_kind as FactSourceKind,
+                ref: (r.source_ref as string | null) ?? null,
+              },
+            },
+          ]
+        : [];
+    });
+  }
+
+  /**
+   * Record that two people know each other. A link the user removed is not added again unless it is
+   * added by hand.
+   */
+  async linkPeople(
+    scope: Scope,
+    a: string,
+    b: string,
+    link: {
+      how: string;
+      sourceKind: FactSourceKind;
+      sourceRef?: string | null;
+    },
+  ): Promise<{
+    status: "added" | "exists" | "removed_before";
+    linkId: string;
+  }> {
+    const how = link.how.replace(/\s+/g, " ").trim();
+    if (how === "") throw new Error("Say how they know each other");
+    return this.db.transaction(async (tx) => {
+      const one = await this.resolvePersonId(tx, scope, a);
+      const two = await this.resolvePersonId(tx, scope, b);
+      if (!one) throw new Error(`No person ${a}`);
+      if (!two) throw new Error(`No person ${b}`);
+      if (one === two) throw new Error("Give two different people");
+      const [first, second] = one < two ? [one, two] : [two, one];
+      const s = [scope.tenantId, scope.ownerId];
+      const [existing] = await tx.all<{
+        id: string;
+        removed_at: number | null;
+      }>(
+        `SELECT l.id, l.removed_at FROM person_links l
+         JOIN people a ON a.id = l.person_a JOIN people b ON b.id = l.person_b
+         WHERE l.tenant_id = ? AND l.owner_id = ?
+           AND ((COALESCE(a.merged_into, a.id) = ? AND COALESCE(b.merged_into, b.id) = ?)
+             OR (COALESCE(a.merged_into, a.id) = ? AND COALESCE(b.merged_into, b.id) = ?))
+         ORDER BY CASE WHEN l.removed_at IS NULL THEN 0 ELSE 1 END, l.created_at, l.id LIMIT 1`,
+        [...s, first, second, second, first],
+      );
+      if (existing && existing.removed_at === null)
+        return { status: "exists", linkId: existing.id };
+      if (existing) {
+        if (link.sourceKind !== "manual")
+          return { status: "removed_before", linkId: existing.id };
+        await tx.run(
+          "UPDATE person_links SET removed_at = NULL, how = ?, source_kind = 'manual', source_ref = NULL WHERE id = ?",
+          [how, existing.id],
+        );
+        await this.event(tx, scope, "linked", first, { other: second });
+        return { status: "added", linkId: existing.id };
+      }
+      const id = this.id();
+      await tx.run(
+        `INSERT INTO person_links (id, tenant_id, owner_id, person_a, person_b, how, source_kind, source_ref, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          ...s,
+          first,
+          second,
+          how,
+          link.sourceKind,
+          link.sourceRef ?? null,
+          this.now(),
+        ],
+      );
+      await this.event(tx, scope, "linked", first, { other: second });
+      return { status: "added", linkId: id };
+    });
+  }
+
+  /** Take back that two people know each other. Conversations and research will not add it again. */
+  async unlinkPeople(scope: Scope, linkId: string): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const [row] = await tx.all<{ person_a: string }>(
+        "SELECT person_a FROM person_links WHERE id = ? AND tenant_id = ? AND owner_id = ?",
+        [linkId, scope.tenantId, scope.ownerId],
+      );
+      if (!row) return false;
+      await tx.run(
+        "UPDATE person_links SET removed_at = ? WHERE id = ? AND removed_at IS NULL",
+        [this.now(), linkId],
+      );
+      await this.event(tx, scope, "unlinked", row.person_a, { linkId });
+      return true;
+    });
+  }
+
+  /** Everyone's score, last contact and whether they have gone quiet, by id. */
+  private async standing(scope: Scope, now: number) {
+    return new Map(
+      (await this.everyRelationship(scope, now)).map((r) => [
+        r.id,
+        {
+          score: r.relationship.score,
+          lastContact:
+            r.interactions.filter((i) => i.at <= now).at(-1)?.at ?? null,
+          goneQuiet: r.relationship.coolingExplanation,
+        },
+      ]),
+    );
+  }
+
+  /** Who a person was on mail and in meetings with, that the user was on too. */
+  private async sharedWith(
+    scope: Scope,
+    personId: string,
+    now: number,
+  ): Promise<Map<string, SharedContact>> {
+    const rows = await this.db.all<{
+      source_id: string;
+      external_id: string;
+      kind: "email" | "meeting";
+      at: number;
+      person_id: string;
+    }>(
+      `SELECT DISTINCT o.source_id, o.external_id, o.kind, o.at, o.person_id
+       FROM interactions i JOIN interactions o
+         ON o.tenant_id = i.tenant_id AND o.owner_id = i.owner_id
+        AND o.source_id = i.source_id AND o.external_id = i.external_id
+       WHERE i.person_id = ? AND i.tenant_id = ? AND i.owner_id = ? AND i.at <= ?`,
+      [personId, scope.tenantId, scope.ownerId, now],
+    );
+    const events = new Map<string, SharedEvent & { people: string[] }>();
+    for (const row of rows) {
+      const key = `${row.source_id}\u0000${row.external_id}`;
+      const event = events.get(key) ?? {
+        kind: row.kind,
+        at: Number(row.at),
+        people: [],
+      };
+      event.people.push(row.person_id);
+      events.set(key, event);
+    }
+    return sharedContacts([...events.values()], personId);
+  }
+
+  private async mutualOf(
+    scope: Scope,
+    personId: string,
+    standing: Map<string, { score: number }>,
+    now: number,
+  ): Promise<(MutualContact & { weight: number })[]> {
+    const shared = await this.sharedWith(scope, personId, now);
+    const links = new Map(
+      (await this.links(scope, personId)).map((l) => [l.person.id, l]),
+    );
+    const people = await this.summaries(scope, [
+      ...new Set([...links.keys(), ...shared.keys()]),
+    ]);
+    return people.map((person) => {
+      const link = links.get(person.id) ?? null;
+      const s = shared.get(person.id) ?? null;
+      const page = link?.source.kind === "research" ? link.source.ref : null;
+      return {
+        person,
+        score: standing.get(person.id)?.score ?? 0,
+        link,
+        shared: s && { meetings: s.meetings, emails: s.emails, last: s.last },
+        why: [
+          ...(link ? [`${link.how}${page ? ` (${page})` : ""}`] : []),
+          ...(s ? [explainShared(s)] : []),
+        ].join("; "),
+        // Being told they know each other outweighs being on the same mail.
+        weight: (link ? 10 : 0) + (s ? s.weight : 0),
+      };
+    });
+  }
+
+  /**
+   * People in the network who know someone: said by the user, shown on a page, or seen on the same
+   * small meetings and mail. The user's closest first.
+   */
+  async mutualContacts(
+    scope: Scope,
+    personId: string,
+    limit = 20,
+    now: number = this.now(),
+  ): Promise<MutualContact[]> {
+    const id = await this.resolvePersonId(this.db, scope, personId);
+    if (!id) return [];
+    const found = await this.mutualOf(
+      scope,
+      id,
+      await this.standing(scope, now),
+      now,
+    );
+    return found
+      .sort(
+        (x, y) =>
+          Number(y.link !== null) - Number(x.link !== null) ||
+          y.score - x.score ||
+          y.weight - x.weight ||
+          x.person.id.localeCompare(y.person.id),
+      )
+      .slice(0, limit)
+      .map(({ weight: _weight, ...m }) => m);
+  }
+
+  /**
+   * How to reach a person or a company: who the user knows there already, and who could introduce
+   * them. An introducer is worth how close the user is to them times how well they seem to know the
+   * other person.
+   */
+  async introductions(
+    scope: Scope,
+    target: { personId: string } | { company: string },
+    limit = 10,
+    now: number = this.now(),
+  ): Promise<{
+    direct: (PersonSummary & {
+      score: number;
+      lastContact: number | null;
+      why: string | null;
+    })[];
+    through: Introduction[];
+  }> {
+    const standing = await this.standing(scope, now);
+    const targets = new Map<string, string | null>();
+    if ("personId" in target) {
+      const id = await this.resolvePersonId(this.db, scope, target.personId);
+      if (id) targets.set(id, null);
+    } else {
+      for (const p of await this.peopleAt(scope, target.company, 200))
+        targets.set(p.id, null);
+      const tied = await this.db.all<{ person_id: string; value: string }>(
+        `SELECT person_id, value FROM facts WHERE tenant_id = ? AND owner_id = ? AND status <> 'removed'
+           AND kind IN ('affiliation', 'role_change') ORDER BY created_at, id`,
+        [scope.tenantId, scope.ownerId],
+      );
+      for (const fact of tied)
+        if (
+          !targets.has(fact.person_id) &&
+          namesPlace(fact.value, toCompanyKey(target.company))
+        )
+          targets.set(fact.person_id, fact.value);
+    }
+    const byScore = (x: string, y: string) =>
+      (standing.get(y)?.score ?? 0) - (standing.get(x)?.score ?? 0) ||
+      x.localeCompare(y);
+    const ids = [...targets.keys()].sort(byScore);
+    const people = await this.summaries(scope, ids);
+    const best = new Map<string, Introduction & { value: number }>();
+    for (const to of people.slice(0, 50))
+      for (const { weight, ...m } of await this.mutualOf(
+        scope,
+        to.id,
+        standing,
+        now,
+      )) {
+        // Someone there needs no introduction from someone else there.
+        if (targets.has(m.person.id) || m.score === 0) continue;
+        const value = m.score * Math.min(weight, 10);
+        if (value > (best.get(m.person.id)?.value ?? 0))
+          best.set(m.person.id, { ...m, to, value });
+      }
+    return {
+      direct: people.map((p) => ({
+        ...p,
+        score: standing.get(p.id)?.score ?? 0,
+        lastContact: standing.get(p.id)?.lastContact ?? null,
+        why: targets.get(p.id) ?? null,
+      })),
+      through: [...best.values()]
+        .sort(
+          (x, y) => y.value - x.value || x.person.id.localeCompare(y.person.id),
+        )
+        .slice(0, limit)
+        .map(({ value: _value, ...m }) => m),
+    };
+  }
+
+  /**
+   * People whose latest known location names one of these places, closest first, and the strongest
+   * relationships with no location on record: address books and mail rarely say where people live.
+   */
+  async peopleIn(
+    scope: Scope,
+    places: readonly string[],
+    options: { limit?: number; now?: number } = {},
+  ): Promise<{
+    people: (PersonSummary & {
+      location: string;
+      confirmed: boolean;
+      score: number;
+      lastContact: number | null;
+      goneQuiet: string | null;
+    })[];
+    located: number;
+    notLocated: (PersonSummary & { score: number })[];
+  }> {
+    const limit = options.limit ?? 50;
+    const rows = await this.db.all<{
+      person_id: string;
+      value: string;
+      status: FactStatus;
+    }>(
+      `SELECT person_id, value, status FROM facts WHERE tenant_id = ? AND owner_id = ?
+         AND kind = 'location' AND status <> 'removed' ORDER BY COALESCE(as_of, ''), created_at, id`,
+      [scope.tenantId, scope.ownerId],
+    );
+    // A dated location beats an undated one, and a later one an earlier one: people move.
+    const latest = new Map(rows.map((r) => [r.person_id, r]));
+    const standing = await this.standing(scope, options.now ?? this.now());
+    const score = (id: string) => standing.get(id)?.score ?? 0;
+    const byScore = (x: string, y: string) =>
+      score(y) - score(x) || x.localeCompare(y);
+    const here = [...latest.values()]
+      .filter((r) => places.some((place) => namesPlace(r.value, place)))
+      .map((r) => r.person_id)
+      .sort(byScore)
+      .slice(0, limit);
+    const unknown = [...standing.keys()]
+      .filter((id) => !latest.has(id) && score(id) > 0)
+      .sort(byScore)
+      .slice(0, 25);
+    const summaries = new Map(
+      (await this.summaries(scope, [...here, ...unknown])).map((p) => [
+        p.id,
+        p,
+      ]),
+    );
+    return {
+      people: here.flatMap((id) => {
+        const person = summaries.get(id);
+        const at = latest.get(id);
+        const known = standing.get(id);
+        return person && at
+          ? [
+              {
+                ...person,
+                location: at.value,
+                confirmed: at.status === "confirmed",
+                score: score(id),
+                lastContact: known?.lastContact ?? null,
+                goneQuiet: known?.goneQuiet ?? null,
+              },
+            ]
+          : [];
+      }),
+      located: latest.size,
+      notLocated: unknown.flatMap((id) => {
+        const person = summaries.get(id);
+        return person ? [{ ...person, score: score(id) }] : [];
+      }),
+    };
+  }
+
+  /**
+   * Search what is known about people, not only who they are: facts, notes and research, job titles,
+   * tags, and the subjects of mail and meetings with them. People who match more of the phrases come
+   * first, then the user's closest.
+   */
+  async searchKnowledge(
+    scope: Scope,
+    phrases: readonly string[],
+    limit = 20,
+    now: number = this.now(),
+  ): Promise<Found[]> {
+    const s = [scope.tenantId, scope.ownerId];
+    const found = new Map<
+      string,
+      { phrases: Set<string>; rank: number; matches: Found["matches"] }
+    >();
+    const look = (
+      personId: string,
+      text: string,
+      match: Found["matches"][number],
+      rank: number,
+    ) => {
+      const hits = phrases.filter((p) => mentions(text, p));
+      if (hits.length === 0) return;
+      const entry = found.get(personId) ?? {
+        phrases: new Set<string>(),
+        rank: 0,
+        matches: [],
+      };
+      for (const hit of hits) entry.phrases.add(hit);
+      entry.rank = Math.max(entry.rank, rank);
+      if (
+        entry.matches.length < 5 &&
+        !entry.matches.some((m) => m.what === match.what && m.text === text)
+      )
+        entry.matches.push(match);
+      found.set(personId, entry);
+    };
+    for (const f of await this.db.all<Row>(
+      `SELECT person_id, kind, value, source_kind, source_ref, as_of FROM facts
+       WHERE tenant_id = ? AND owner_id = ? AND status <> 'removed' ORDER BY created_at DESC, id DESC`,
+      s,
+    ))
+      look(
+        String(f.person_id),
+        String(f.value),
+        {
+          what: String(f.kind).replace("_", " "),
+          text: String(f.value),
+          source:
+            f.source_kind === "research"
+              ? ((f.source_ref as string | null) ?? null)
+              : null,
+          asOf: (f.as_of as string | null) ?? null,
+        },
+        3,
+      );
+    for (const r of await this.db.all<{
+      person_id: string;
+      title: string;
+      name: string;
+    }>(
+      `SELECT r.person_id, r.title, c.name FROM roles r JOIN companies c ON c.id = r.company_id
+       WHERE r.tenant_id = ? AND r.owner_id = ? ORDER BY r.created_at, r.id`,
+      s,
+    )) {
+      const text = r.title ? `${r.title} at ${r.name}` : r.name;
+      look(
+        r.person_id,
+        text,
+        { what: "role", text, source: null, asOf: null },
+        2,
+      );
+    }
+    for (const t of await this.db.all<{ person_id: string; name: string }>(
+      `SELECT pt.person_id, t.name FROM person_tags pt JOIN tags t ON t.id = pt.tag_id
+       WHERE pt.tenant_id = ? AND pt.owner_id = ? ORDER BY t.name`,
+      s,
+    ))
+      look(
+        t.person_id,
+        t.name,
+        { what: "tag", text: t.name, source: null, asOf: null },
+        3,
+      );
+    for (const i of await this.db.all<{
+      person_id: string;
+      kind: string;
+      subject: string;
+      at: number;
+    }>(
+      `SELECT person_id, kind, subject, at FROM interactions
+       WHERE tenant_id = ? AND owner_id = ? AND subject IS NOT NULL AND at <= ? ORDER BY at DESC, id DESC`,
+      [...s, now],
+    ))
+      look(
+        i.person_id,
+        i.subject,
+        {
+          what: `${i.kind} subject`,
+          text: i.subject,
+          source: null,
+          asOf: new Date(Number(i.at)).toISOString().slice(0, 10),
+        },
+        1,
+      );
+    const standing = await this.standing(scope, now);
+    const score = (id: string) => standing.get(id)?.score ?? 0;
+    const ranked = [...found]
+      .sort(
+        ([a, x], [b, y]) =>
+          y.phrases.size - x.phrases.size ||
+          y.rank - x.rank ||
+          score(b) - score(a) ||
+          a.localeCompare(b),
+      )
+      .slice(0, limit);
+    const people = await this.summaries(
+      scope,
+      ranked.map(([id]) => id),
+    );
+    return ranked.flatMap(([id, entry]) => {
+      const person = people.find((p) => p.id === id);
+      return person
+        ? [{ person, score: score(id), matches: entry.matches }]
+        : [];
+    });
+  }
+
+  /**
+   * Which people on a list, such as an event's guests, the user already knows, and how they stand
+   * with each. An email settles it; a name alone may be someone else, so a different company on
+   * record or a nickname is marked to check.
+   */
+  async matchGuests(
+    scope: Scope,
+    guests: readonly GuestMatch["given"][],
+    now: number = this.now(),
+  ): Promise<GuestMatch[]> {
+    const s = [scope.tenantId, scope.ownerId];
+    const standing = await this.standing(scope, now);
+    const index = this.index(scope);
+    const everyone = await this.db.all<{ id: string; name_key: string }>(
+      "SELECT id, name_key FROM people WHERE tenant_id = ? AND owner_id = ? AND merged_into IS NULL AND name_key LIKE '% %' ORDER BY created_at, id",
+      s,
+    );
+    const results: GuestMatch[] = [];
+    for (const given of guests) {
+      const answer = async (
+        status: GuestMatch["status"],
+        ids: string[],
+        why: string | null,
+      ) => {
+        results.push({
+          given,
+          status,
+          why,
+          people: (await this.summaries(scope, ids)).map((p) => ({
+            ...p,
+            score: standing.get(p.id)?.score ?? 0,
+            lastContact: standing.get(p.id)?.lastContact ?? null,
+            goneQuiet: standing.get(p.id)?.goneQuiet ?? null,
+          })),
+        });
+      };
+      const email = given.email ? normalizeEmail(given.email) : null;
+      const [byEmail] = email ? await index.withIdentifier("email", email) : [];
+      if (byEmail) {
+        await answer("known", [byEmail], "same email");
+        continue;
+      }
+      const key = given.name ? nameKey(given.name) : "";
+      // A first name alone fits too many people to say anything.
+      if (!key.includes(" ")) {
+        await answer("not_found", [], null);
+        continue;
+      }
+      const company = given.company ? toCompanyKey(given.company) : "";
+      const named = await index.withName(key);
+      const atCompany = company
+        ? named.filter((p) =>
+            [
+              ...p.companies,
+              ...p.domains.flatMap((d) => domainCompanyKey(d) ?? []),
+            ].some((c) => joined(c) === joined(company)),
+          )
+        : [];
+      const fits = atCompany.length > 0 ? atCompany : named;
+      if (fits.length > 1) {
+        await answer(
+          "several",
+          fits.map((p) => p.id),
+          "several people have this name",
+        );
+        continue;
+      }
+      const only = fits[0];
+      if (only) {
+        const elsewhere =
+          company !== "" && atCompany.length === 0 && only.companies.length > 0;
+        await answer(
+          elsewhere ? "check" : "known",
+          [only.id],
+          elsewhere
+            ? `same name, but not known to be at ${given.company}`
+            : atCompany.length > 0
+              ? "same name and company"
+              : "same name",
+        );
+        continue;
+      }
+      const alike = everyone.flatMap((p) => {
+        const why = nameLikeness(key, p.name_key);
+        return why ? [{ id: p.id, why }] : [];
+      });
+      await answer(
+        alike.length === 0
+          ? "not_found"
+          : alike.length > 1
+            ? "several"
+            : "check",
+        alike.map((p) => p.id),
+        alike[0]?.why ?? null,
+      );
+    }
+    return results;
+  }
+
+  /** These people in full, for exporting a selection. Ids that name nobody are left out. */
+  async peopleById(
+    scope: Scope,
+    ids: readonly string[],
+  ): Promise<PersonView[]> {
+    const people = new Map<string, PersonView>();
+    for (const id of ids) {
+      const person = await this.getPerson(scope, id);
+      if (person) people.set(person.id, person);
+    }
+    return [...people.values()];
   }
 
   // Reviewing what was captured.
@@ -2307,7 +3053,7 @@ export class AmbitStore {
   /** Facts waiting for review: captured from conversation, or suggested from elsewhere. Newest first. */
   async factsToReview(scope: Scope, limit = 100): Promise<ReviewItem[]> {
     const rows = await this.db.all<Row>(
-      `SELECT f.id, f.person_id, p.display_name, f.kind, f.value, f.status, f.source_kind, f.source_ref, f.quote, f.created_at
+      `SELECT f.id, f.person_id, p.display_name, f.kind, f.value, f.status, f.source_kind, f.source_ref, f.quote, f.as_of, f.created_at
        FROM facts f JOIN people p ON p.id = f.person_id
        WHERE f.tenant_id = ? AND f.owner_id = ? AND f.status IN ('captured', 'suggested')
        ORDER BY f.created_at DESC, f.id DESC LIMIT ?`,
@@ -2325,6 +3071,7 @@ export class AmbitStore {
         ref: (r.source_ref as string | null) ?? null,
       },
       quote: (r.quote as string | null) ?? null,
+      asOf: (r.as_of as string | null) ?? null,
       createdAt: Number(r.created_at),
     }));
   }

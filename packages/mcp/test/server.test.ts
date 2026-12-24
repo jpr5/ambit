@@ -10,7 +10,7 @@ import {
   InMemoryTransport,
   LATEST_PROTOCOL_VERSION,
 } from "@modelcontextprotocol/client";
-import { createServer, type ServerInfo } from "../src";
+import { createServer, parseGuests, type ServerInfo } from "../src";
 
 const info: ServerInfo = { name: "ambit", version: "0.0.0-test" };
 const fixture = (path: string) =>
@@ -30,7 +30,17 @@ async function connect(paths: string[]) {
   for (const path of paths)
     await store.importFile(scope, { label: path, text: await fixture(path) });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await createServer({ store, scope }, info).connect(serverSide);
+  await createServer(
+    {
+      store,
+      scope,
+      readContactFile: async (path) => ({
+        label: path,
+        text: await fixture(path),
+      }),
+    },
+    info,
+  ).connect(serverSide);
   const client = new Client({ name: "test", version: "1" });
   await client.connect(clientSide);
   const call = async (name: string, args: Record<string, unknown> = {}) =>
@@ -79,6 +89,11 @@ describe("the tools", () => {
       "facts_to_review",
       "upcoming_meetings",
       "meeting_brief",
+      "people_in_place",
+      "search_knowledge",
+      "mutual_contacts",
+      "find_introductions",
+      "match_guest_list",
       "mail_coverage",
     ]);
     expect(
@@ -88,6 +103,9 @@ describe("the tools", () => {
       "add_note",
       "tag_person",
       "set_closeness",
+      "save_research",
+      "link_people",
+      "import_contacts",
       "record_mail_and_meetings",
     ]);
     expect(by((a) => a.destructiveHint === true)).toEqual(["forget_fact"]);
@@ -342,6 +360,126 @@ describe("meetings", () => {
     expect(
       (await env.call("meeting_brief", { meeting_id: "nope" })).isError,
     ).toBe(true);
+  });
+});
+
+describe("places, introductions, guest lists and research", () => {
+  test("a trip: nobody located, research saved with its page, then found", async () => {
+    const env = await connect(["linkedin/connections-full.csv"]);
+    const places = { places: ["Santa Monica", "Los Angeles"] };
+    expect(
+      (await env.call("people_in_place", places)).content[0]?.text,
+    ).toStartWith("Nobody is on record as being in Santa Monica, Los Angeles.");
+    const saved = await env.call("save_research", {
+      name: "Sam Rivera",
+      findings: [
+        {
+          kind: "location",
+          value: "Santa Monica, California",
+          source_url: "https://example.org/team",
+          as_of: "2026-11",
+        },
+        {
+          kind: "news",
+          value: "Hired four designers this year",
+          source_url: "https://example.org/blog",
+        },
+      ],
+    });
+    expect(saved.structuredContent).toMatchObject({ added: 2, invalid: 0 });
+    const here = await env.call("people_in_place", places);
+    expect(here.content[0]?.text).toContain(
+      "Santa Monica, California (not yet confirmed); no score; never in touch",
+    );
+    expect(
+      (await env.call("search_knowledge", { phrases: ["hired designers"] }))
+        .content[0]?.text,
+    ).toContain("https://example.org/blog");
+    expect(
+      (await env.call("get_person", { name: "Sam Rivera" })).content[0]?.text,
+    ).toContain(
+      "Location: Santa Monica, California [2026-11, https://example.org/team] (captured, not yet confirmed)",
+    );
+  });
+
+  test("research needs a real web address, and saves nothing without one", async () => {
+    const env = await connect(["linkedin/connections-full.csv"]);
+    for (const source_url of ["my notes", "file:///etc/hosts"]) {
+      const answer = await env.call("save_research", {
+        name: "Sam Rivera",
+        findings: [{ kind: "news", value: "Moved", source_url }],
+      });
+      expect(answer.isError).toBe(true);
+    }
+    expect(await env.store.factsToReview(env.scope)).toEqual([]);
+  });
+
+  test("who knows whom, and who could introduce you", async () => {
+    const env = await connect(["linkedin/connections-full.csv"]);
+    const id = async (name: string) =>
+      (await env.store.searchPeople(env.scope, name))[0]?.id;
+    const [sam, ada] = [await id("Sam Rivera"), await id("Ada Park")];
+    await env.call("link_people", {
+      person_id: sam,
+      other_person_id: ada,
+      how: "climb together",
+    });
+    expect(
+      (await env.call("mutual_contacts", { name: "Sam Rivera" })).content[0]
+        ?.text,
+    ).toContain("climb together");
+    // Someone the user has never been in touch with cannot introduce them.
+    expect(
+      (await env.call("find_introductions", { company: "Example Robotics" }))
+        .content[0]?.text,
+    ).toContain("Nobody on record could introduce the user");
+    await env.store.pinScore(env.scope, ada ?? "", 70);
+    const intro = await env.call("find_introductions", {
+      company: "Example Robotics",
+    });
+    expect(intro.content[0]?.text).toContain("to Sam Rivera: climb together");
+  });
+
+  test("a guest list, and a contacts file imported from the conversation", async () => {
+    const env = await connect([]);
+    const file = { path: "linkedin/connections-full.csv" };
+    expect(
+      (await env.call("import_contacts", file)).content[0]?.text,
+    ).toStartWith("Imported 3 records: 3 new people");
+    expect(
+      (await env.call("import_contacts", file)).content[0]?.text,
+    ).toContain("nothing changed");
+    expect(
+      (await env.call("import_contacts", { path: "/etc/hosts" })).isError,
+    ).toBe(true);
+    const list = await env.call("match_guest_list", {
+      guests: parseGuests(
+        "Sam Rivera, Example Robotics\n\nWho Ever\nada@nowhere.example\n",
+      ),
+    });
+    expect(list.content[0]?.text).toStartWith(
+      "1 of 3 on the list may be people the user knows.\nSam Rivera, Example Robotics: in the network (same name and company)",
+    );
+  });
+
+  test("the prompts walk through a meeting, a trip and an event", async () => {
+    const { prompts } = await reads.client.listPrompts();
+    expect(prompts.map((p) => p.name)).toEqual([
+      "catch_up",
+      "prepare_for_meeting",
+      "who_to_see",
+      "who_is_going",
+    ]);
+    // Every tool a prompt names exists.
+    const { tools } = await reads.client.listTools();
+    const names = new Set(tools.map((t) => t.name));
+    for (const p of prompts.filter((p) => p.name !== "catch_up")) {
+      const { messages } = await reads.client.getPrompt({ name: p.name });
+      const content = messages[0]?.content;
+      const text = content?.type === "text" ? content.text : "";
+      for (const [word] of text.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g))
+        expect([p.name, word, names.has(word)]).toEqual([p.name, word, true]);
+    }
   });
 });
 

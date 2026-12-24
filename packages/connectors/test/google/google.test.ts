@@ -349,6 +349,94 @@ describe("syncing", () => {
     expect(waits.every((ms) => ms >= 1000)).toBe(true);
   });
 
+  test("a per-minute quota is waited out for more than a minute, not given up on", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    mailbox();
+    google.overQuota("/gmail/v1/users/me/messages", 7);
+    const waits: number[] = [];
+    const report = await syncConnection(store, scope, secrets, connection, {
+      endpoints: google.endpoints,
+      now: () => NOW,
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+    });
+    expect(report.complete).toBe(true);
+    expect(waits.reduce((a, b) => a + b, 0)).toBeGreaterThan(60_000);
+    expect(Math.max(...waits)).toBeLessThan(61_000);
+  });
+
+  test("a sync takes over an export's year of mail and reads only what is newer", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    mailbox();
+    google.addMessage({
+      id: "covered",
+      at: ago(200),
+      labels: ["SENT"],
+      headers: { From: "me@example.com", To: "Robin Hale <robin@example.net>" },
+    });
+    const takeout = await store.connect(scope, "takeout", "me@example.com");
+    const mail = (id: string, days: number) => ({
+      externalId: id,
+      kind: "email" as const,
+      direction: "sent" as const,
+      at: ago(days),
+      subject: "Intro",
+      counterparts: [{ email: "robin@example.net", name: "Robin Hale" }],
+      mayCreatePeople: true,
+    });
+    await store.recordInteractions(scope, takeout.sourceId, [
+      mail("first", 360),
+      mail("covered", 200),
+      mail("last", 4),
+      { ...mail("met", 9), kind: "meeting", direction: "both" },
+    ]);
+    const report = await syncConnection(store, scope, secrets, connection, {
+      endpoints: google.endpoints,
+      now: () => NOW,
+    });
+    expect(report.complete).toBe(true);
+    // Newer than the export, or within a day of its end; the rest was not fetched.
+    const live = await store.interactionCoverage(scope, connection.sourceId);
+    expect(live.email).toMatchObject({ count: 5, earliest: ago(360) });
+    expect(report.mail.messages).toBeLessThan(6);
+    // Its meetings are the calendar's to say, and nothing is left behind to count twice.
+    const left = await store.interactionCoverage(scope, takeout.sourceId);
+    expect([left.email.count, left.meeting.count]).toEqual([0, 0]);
+    const [robin] = await store.searchPeople(scope, "Robin");
+    expect(
+      (await store.relationship(scope, robin?.id ?? "", NOW))?.explanation,
+    ).toContain("you wrote 4, they wrote 1");
+  });
+
+  test("an export that starts late is not taken for the whole year", async () => {
+    const { store, scope, secrets, connection } = await connected();
+    mailbox();
+    google.addMessage({
+      id: "older",
+      at: ago(200),
+      labels: ["SENT"],
+      headers: { From: "me@example.com", To: "Dana Reed <dana@example.net>" },
+    });
+    const takeout = await store.connect(scope, "takeout", "me@example.com");
+    await store.recordInteractions(scope, takeout.sourceId, [
+      {
+        externalId: "sent-1",
+        kind: "email",
+        direction: "sent",
+        at: ago(3),
+        subject: "Intro",
+        counterparts: [{ email: "robin@example.net", name: "Robin Hale" }],
+        mayCreatePeople: true,
+      },
+    ]);
+    await syncConnection(store, scope, secrets, connection, {
+      endpoints: google.endpoints,
+      now: () => NOW,
+    });
+    expect(await store.searchPeople(scope, "Dana Reed")).toHaveLength(1);
+  });
+
   test("a revoked sign-in marks the account to connect again, and says so", async () => {
     const { store, scope, secrets, connection } = await connected();
     google.revokeAll();

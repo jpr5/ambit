@@ -88,6 +88,56 @@ describe.skipIf(!haveBrowser && !process.env.CI)(
       await page.getByRole("searchbox", { name: "Search people" }).fill("");
     });
 
+    test("people chosen in the list are exported as CSV, and only them", async () => {
+      await page.getByRole("checkbox", { name: "Select Ada Park" }).check();
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        page.getByRole("button", { name: "Export 1 as CSV" }).click(),
+      ]);
+      expect(download.suggestedFilename()).toBe("ambit-contacts.csv");
+      const csv = await Bun.file(await download.path()).text();
+      expect(csv).toContain("Ada Park");
+      expect(csv).not.toContain("Sam Rivera");
+      expect(
+        await page
+          .getByRole("checkbox", { name: "Select Ada Park" })
+          .isChecked(),
+      ).toBe(false);
+    });
+
+    test("a person's page shows research with its page, and who else knows them", async () => {
+      const [ada] = await store.searchPeople(scope, "Ada Park");
+      const [sam] = await store.searchPeople(scope, "Sam Rivera");
+      await store.addFact(scope, sam?.id ?? "", {
+        kind: "news",
+        value: "Opened a second workshop",
+        sourceKind: "research",
+        sourceRef: "https://www.example.org/news",
+        asOf: "2026-11",
+      });
+      await store.linkPeople(scope, sam?.id ?? "", ada?.id ?? "", {
+        how: "climb together",
+        sourceKind: "conversation",
+      });
+      await page.getByRole("link", { name: /Sam Rivera/ }).click();
+      await page.getByRole("heading", { name: "Sam Rivera" }).waitFor();
+      expect(
+        await page
+          .getByRole("link", { name: "example.org", exact: true })
+          .getAttribute("href"),
+      ).toBe("https://www.example.org/news");
+      const mutual = page.getByRole("list", { name: "Mutual contacts" });
+      await mutual.waitFor();
+      expect(await mutual.textContent()).toContain("Ada Park: climb together");
+      await shot("mutual");
+      await page
+        .getByRole("button", { name: "They don't know Ada Park" })
+        .click();
+      await mutual.waitFor({ state: "detached" });
+      await page.goBack();
+      await page.getByRole("list", { name: "People" }).waitFor();
+    });
+
     test("a captured fact is removed from the person's page in one click, and leaves the review list", async () => {
       await page.getByRole("link", { name: /Ada Park/ }).click();
       await page.getByRole("heading", { name: "Ada Park" }).waitFor();

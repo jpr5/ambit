@@ -312,12 +312,24 @@ export async function syncGoogle(
     }
   }
   if (!gmail.historyId) {
-    const full = gmail.full ?? {
-      phase: "sent" as const,
-      pageToken: null,
+    let full = gmail.full ?? {
+      phase: "sent" as "sent" | "all",
+      pageToken: null as string | null,
       cutoff: now - lookback,
       startHistoryId: profile.historyId,
     };
+    // An export of this mailbox already holds the year, under the same message ids. Take it over and
+    // read only what is newer: Gmail lets one person read about 300 messages a minute.
+    const coveredTo = await store.adoptExport(scope, connection, full.cutoff);
+    if (coveredTo !== null) {
+      full = {
+        ...full,
+        phase: "sent",
+        pageToken: null,
+        cutoff: Math.max(full.cutoff, coveredTo - DAY),
+      };
+      say("Mail: took over your export; reading what is newer");
+    }
     gmail = { historyId: null, full };
     state.gmail = gmail;
     for (;;) {
@@ -334,11 +346,12 @@ export async function syncGoogle(
         labelIds: full.phase === "sent" ? "SENT" : undefined,
       });
       const ids = (page.messages ?? []).map((m) => m.id);
-      // Mail the sent pass already recorded is not fetched twice.
-      const known =
-        full.phase === "all"
-          ? await store.recordedExternalIds(scope, connection.sourceId, ids)
-          : new Set();
+      // Mail already recorded, by the sent pass or an export, is not fetched again.
+      const known = await store.recordedExternalIds(
+        scope,
+        connection.sourceId,
+        ids,
+      );
       const messages = await fetchAll(ids.filter((id) => !known.has(id)));
       const inWindow = messages.filter(
         (m) => Number(m.internalDate ?? 0) >= full.cutoff,
@@ -347,8 +360,13 @@ export async function syncGoogle(
       budget -= messages.length;
       say(`Mail: read ${report.mail.messages} messages`);
       // The list runs newest first: a page with nothing inside the window is the end of it.
+      const times = [
+        ...known.values(),
+        ...messages.map((m) => Number(m.internalDate ?? 0)),
+      ];
       const finished =
-        !page.nextPageToken || (messages.length > 0 && inWindow.length === 0);
+        !page.nextPageToken ||
+        (times.length > 0 && times.every((at) => at < full.cutoff));
       if (finished && full.phase === "sent") {
         full.phase = "all";
         full.pageToken = null;

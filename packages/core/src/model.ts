@@ -10,6 +10,10 @@ export type FactKind =
   | "preference"
   | "location"
   | "role_change"
+  /** A company they are tied to beside their job: founded, invested in, on the board of. */
+  | "affiliation"
+  /** Something they did or said lately, from a page about them. */
+  | "news"
   | "note";
 
 export const FACT_KINDS: readonly FactKind[] = [
@@ -19,6 +23,8 @@ export const FACT_KINDS: readonly FactKind[] = [
   "preference",
   "location",
   "role_change",
+  "affiliation",
+  "news",
   "note",
 ];
 

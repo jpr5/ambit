@@ -121,9 +121,18 @@ back its own access, so to take it back as well, remove the app at
 
 ### One mailbox, counted once
 
-Ambit's own sync takes over from anything read earlier for the same account. When its first full sync
-finishes, what a Takeout export or Claude's connectors recorded for that account is dropped, so no
-message counts twice; the people they added stay. After that, an export or a catch-up through Claude
+Ambit's own sync takes over from anything read earlier for the same account, so no message counts
+twice.
+
+- **A Takeout export of the year** becomes the sync's own mail, since Gmail gives a message the same id
+  in both, and the sync reads only what is newer. That matters: Google lets an app read about 300
+  messages a minute for one person, so a year of a busy mailbox takes hours without it. An export that
+  starts late is not taken for the whole year. Export all your mail, not a few labels.
+- **Anything else**, such as what Claude's connectors read, is dropped when the first full sync
+  finishes. The people it added stay.
+
+When Google says to slow down, Ambit waits and carries on. A sync that is stopped picks up where it
+left off. After that, an export or a catch-up through Claude
 for the account is refused.
 
 ## What counts (both ways)

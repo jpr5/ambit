@@ -92,7 +92,8 @@ export function normalizePhone(raw: string): string | null {
   return text.startsWith("+") ? `+${digits}` : digits;
 }
 
-function foldText(text: string): string {
+/** Text as words that compare: accents, case and punctuation removed. */
+export function foldText(text: string): string {
   return text
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")

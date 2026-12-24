@@ -4,7 +4,7 @@
  * the same browser can neither read the network nor change it.
  */
 import type { Scope } from "@ambit/core";
-import type { AmbitStore, Closeness } from "@ambit/store";
+import { type AmbitStore, type Closeness, toCsv } from "@ambit/store";
 import { Hono } from "hono";
 
 export type ApiOptions = {
@@ -58,6 +58,27 @@ export function createApi({ store, scope, token, hosts }: ApiOptions) {
   api.get("/people/:id", async (c) => {
     const person = await store.getPerson(scope, c.req.param("id"));
     return person ? c.json(person) : c.json({ error: "No such person" }, 404);
+  });
+
+  api.get("/people/:id/mutual", async (c) =>
+    c.json(await store.mutualContacts(scope, c.req.param("id"), 10)),
+  );
+
+  api.post("/links/:id/remove", async (c) =>
+    (await store.unlinkPeople(scope, c.req.param("id")))
+      ? c.json({ ok: true })
+      : c.json({ error: "No such link" }, 404),
+  );
+
+  api.post("/export", async (c) => {
+    const { ids } = await c.req.json<{ ids?: unknown }>();
+    if (
+      !Array.isArray(ids) ||
+      ids.length === 0 ||
+      !ids.every((id) => typeof id === "string")
+    )
+      return c.json({ error: "Choose who to export" }, 400);
+    return c.json({ csv: toCsv(await store.peopleById(scope, ids)) });
   });
 
   api.post("/people/:id/tags", async (c) => {
