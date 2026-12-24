@@ -36,6 +36,17 @@ a change of role.
 The same goes for distances, places to meet, and drafting or sending a note: those are your client's
 own tools.
 
+## Together with your mail
+
+Ambit adds to what your AI client can already do; it doesn't replace it. Ambit knows who and when,
+from headers only, and never what was said. Your client, if it can read your mail, knows what was
+said, but not who your whole network is. So when Ambit names someone, it also names the latest
+messages with them, by their ids, and asks your client to read those before it answers: what was
+agreed, what is still open, and whether that person is still the one to ask.
+
+Your client reads them through its own mail connector, with your permission. Nothing of what they
+say goes into Ambit.
+
 ## Filling in your whole network
 
 Ask your client to look up a group: people you met in the last few months or will meet in the next

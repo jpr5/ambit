@@ -617,6 +617,39 @@ describe("places, introductions, guest lists and research", () => {
   });
 });
 
+describe("beside the user's mail", () => {
+  test("an answer names the messages to open, and says what Ambit does not know", async () => {
+    const env = await connect(["vcard/apple-3.0.vcf"]);
+    const source = await env.store.connect(
+      env.scope,
+      "google",
+      "me@example.com",
+    );
+    await env.store.recordInteractions(env.scope, source.sourceId, [
+      {
+        externalId: "msg-42",
+        kind: "email",
+        direction: "received",
+        at: Date.now() - 86_400_000,
+        subject: "Lease renewal",
+        counterparts: [{ email: "sam@example.org", name: "Sam Rivera" }],
+        mayCreatePeople: true,
+      },
+    ]);
+    for (const [tool, args] of [
+      ["get_person", { name: "Sam Rivera" }],
+      ["search_knowledge", { phrases: ["lease"] }],
+    ] as const) {
+      const text = (await env.call(tool, args)).content[0]?.text ?? "";
+      expect(text).toContain("[mail msg-42]");
+      expect(text).toContain("are in the mail (me@example.com)");
+    }
+    // Nothing to open, nothing said about it.
+    const ada = await env.call("get_person", { name: "Ada Park" });
+    expect(ada.content[0]?.text).not.toContain("in the mail");
+  });
+});
+
 describe("mail and calendar read through the client's own connectors", () => {
   const DAY = 86_400_000;
   const iso = (ms: number) => new Date(ms).toISOString();

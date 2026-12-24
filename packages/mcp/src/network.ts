@@ -26,6 +26,8 @@ import {
   type ToolContext,
   ToolInputError,
   type WebPage,
+  mailRef,
+  readTheMail,
 } from "./shared";
 
 const RESEARCH_KINDS = [
@@ -199,7 +201,7 @@ export const NETWORK_TOOLS: Tool[] = [
     name: "search_knowledge",
     title: "Search what is known about people",
     description:
-      "Find people by what the user knows about them rather than by name: notes, facts, saved research, job titles, tags, and the subjects of mail and meetings with them. Use it for questions like who could help me hire a designer, or who did I talk to about pricing. Pass several short phrases for the same idea, such as design lead, hiring designers, head of design; people who match more of them come first.",
+      "Find people by what the user knows about them rather than by name: notes, facts, saved research, job titles, tags, and the subjects of mail and meetings with them. Use it for questions like who could help me hire a designer, or who did I talk to about pricing. Pass several short phrases for the same idea, such as design lead, hiring designers, head of design; people who match more of them come first. Mail it finds comes with its id: read it in the user's mail, if you can, to see what was said and whether that person is still the one to ask.",
     inputSchema: z.strictObject({
       phrases: z
         .array(z.string())
@@ -232,9 +234,12 @@ export const NETWORK_TOOLS: Tool[] = [
               `${summaryLine(f.person)} (${f.score}/100 with the user)`,
               ...f.matches.map(
                 (m) =>
-                  `  ${m.what}: ${m.text.replaceAll("\n", " ")}${m.asOf ? ` (${m.asOf})` : ""}${m.source ? ` ${m.source}` : ""}`,
+                  `  ${m.what}: ${m.text.replaceAll("\n", " ")}${m.asOf ? ` (${m.asOf})` : ""}${m.source ? ` ${m.source}` : ""}${mailRef(m.mail)}`,
               ),
             ].join("\n"),
+          )
+          .concat(
+            readTheMail(found.flatMap((f) => f.matches.map((m) => m.mail))),
           )
           .join("\n"),
         { found },
@@ -759,10 +764,11 @@ Finish with what is worth knowing: moves, new jobs, news. Remind me that what yo
     text: `Prepare me for my next meeting.
 
 1. Call meeting_brief. If I named a meeting, find it with upcoming_meetings first.
-2. For each person who is not a colleague, call check_pages if Ambit has pages for them, then search the web for what they have done lately and which companies they are tied to. Make sure each page is about this person and not a namesake. Skip anyone looked up in the last month.
-3. Save what you find with save_research, each with its page and date. When a page shows two people in my network know each other, use link_people.
-4. Call mutual_contacts for the people I know least.
-5. Tell me, for each person: who they are, how I know them and when we last spoke, what is new with a link, who we both know, and one good question to open with. Say what you could not find. Do not guess.`,
+2. If you can read my mail, open the latest conversations the brief lists with each person, by their mail ids, and find what this meeting is about, what we last agreed and what either side still owes.
+3. For each person who is not a colleague, call check_pages if Ambit has pages for them, then search the web for what they have done lately and which companies they are tied to. Make sure each page is about this person and not a namesake. Skip anyone looked up in the last month.
+4. Save what you find with save_research, each with its page and date. When a page shows two people in my network know each other, use link_people.
+5. Call mutual_contacts for the people I know least.
+6. Start with what the meeting is about and what is still open. Then tell me, for each person: who they are, how I know them and when we last spoke, what is new with a link, who we both know, and one good question to open with. Say what you could not find. Do not guess.`,
   },
   {
     name: "who_to_see",
@@ -773,7 +779,7 @@ Finish with what is worth knowing: moves, new jobs, news. Remind me that what yo
 
 1. Call people_in_place with the city, its neighbourhoods and nearby towns, and the region.
 2. It lists my strongest relationships with no location. Look up where the likeliest ones live, save it with save_research, and call people_in_place again.
-3. For the best candidates, call get_person, and search the web for what is new with them. Save it with save_research.
+3. For the best candidates, call get_person, read the latest mail it lists with them if you can, and search the web for what is new with them. Save it with save_research.
 4. If you can read my calendar, check when I am free. If you can search places, suggest somewhere to meet near where I am staying, with its distance; otherwise leave the place to me.
 5. Give me up to six people, grouped by area: why them and why now, with the source, when we last spoke, and a day and place. Then offer to draft a note to each. Do not send anything I have not seen.`,
   },

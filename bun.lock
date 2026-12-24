@@ -16,7 +16,7 @@
     },
     "packages/cli": {
       "name": "@ambit/cli",
-      "version": "0.4.3-dev",
+      "version": "0.4.4-dev",
       "bin": {
         "ambit": "./src/bin.ts",
       },

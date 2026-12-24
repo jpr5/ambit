@@ -2,7 +2,12 @@
  * What every tool shares: its shape, how it reads its input, and how it writes people out.
  */
 import { type Scope, shownName, workDomain } from "@ambit/core";
-import type { AmbitStore, PersonSummary, PersonView } from "@ambit/store";
+import type {
+  AmbitStore,
+  MailRef,
+  PersonSummary,
+  PersonView,
+} from "@ambit/store";
 import { z } from "zod";
 
 export type ToolContext = {
@@ -233,6 +238,23 @@ export const PERSON_INPUT = {
     .optional()
     .describe("A name, when there is no id. Must fit exactly one person."),
 };
+
+/** A message's id, for a client that can open the user's mail. */
+export const mailRef = (mail: MailRef | undefined) =>
+  mail ? ` [mail ${mail.id}]` : "";
+
+/**
+ * What to do with the messages an answer names. Ambit knows who and when, never what was said: that
+ * is in the mail, which the client may be able to read.
+ */
+export function readTheMail(refs: readonly (MailRef | undefined)[]): string[] {
+  const accounts = [...new Set(refs.flatMap((r) => (r ? [r.account] : [])))];
+  if (accounts.length === 0) return [];
+  return [
+    "",
+    `Ambit has only these subjects and dates. What was said, what is still open and whether it still holds are in the mail (${accounts.join(", ")}): if you can read it, open the ones that matter by their id, or by subject and date, before you answer.`,
+  ];
+}
 
 export const plain = (
   line: string,

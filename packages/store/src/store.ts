@@ -167,7 +167,22 @@ export type Found = {
     text: string;
     source: string | null;
     asOf: string | null;
+    /** The message it was read from, by its id in the user's mail. Ambit holds no more of it. */
+    mail?: MailRef;
   }[];
+};
+
+/** A message in one of the user's mailboxes, for whoever can read them. */
+export type MailRef = { id: string; account: string };
+
+/** One conversation or meeting with someone, as its latest message or date. */
+export type RecentContact = {
+  at: number;
+  kind: "email" | "meeting";
+  direction: string;
+  subject: string | null;
+  /** Set for mail. */
+  mail?: MailRef;
 };
 
 /** Who to look up. Everyone who fits any of these; months count back or forward from now. */
@@ -268,12 +283,7 @@ export type BriefAttendee = {
   /** The last mail or meeting with them before now, or null. */
   lastContact: number | null;
   /** The most recent mail and meetings before now, newest first, for "what did we last talk about". */
-  recent: {
-    at: number;
-    kind: "email" | "meeting";
-    direction: string;
-    subject: string | null;
-  }[];
+  recent: RecentContact[];
   /** Who else in the network knows them, not counting others in the meeting. Closest first. */
   mutual: MutualContact[];
 };
@@ -333,6 +343,17 @@ type Row = Record<string, unknown>;
 /** Tables whose rows belong to a person and carry origin_person_id: merges move them, splits move them back. */
 /** Sources that are a copy of a mailbox, not its own sync: a Takeout export, the AI client. */
 const MAILBOX_COPIES: ReadonlySet<string> = new Set(["takeout", "claude"]);
+
+/** A subject without its "Re:" and "Fwd:", the same for every message of a conversation. */
+const conversation = (subject: string) =>
+  subject
+    .replace(
+      /^(?:\s*(?:re|fwd?|aw|wg|invitation|updated invitation)\s*:)+/i,
+      "",
+    )
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
 
 /** An email address inside running text. */
 const ADDRESS_IN_TEXT = /[^\s<>()[\],;:"']+@[^\s<>()[\],;:"'@]+\.[a-z]{2,}/gi;
@@ -2769,6 +2790,52 @@ export class AmbitStore {
   }
 
   /**
+   * The latest conversations and meetings with someone, newest first. Replies in one conversation,
+   * and dates of one repeating meeting, count once, as the latest of them.
+   */
+  async recentContact(
+    scope: Scope,
+    personId: string,
+    options: { now?: number; limit?: number } = {},
+  ): Promise<RecentContact[]> {
+    const limit = options.limit ?? 5;
+    const rows = await this.db.all<{
+      at: number;
+      kind: "email" | "meeting";
+      direction: string;
+      subject: string | null;
+      external_id: string;
+      account: string;
+    }>(
+      `SELECT i.at, i.kind, i.direction, i.subject, i.external_id, o.label AS account
+       FROM interactions i JOIN sources o ON o.id = i.source_id
+       WHERE i.person_id = ? AND i.tenant_id = ? AND i.owner_id = ? AND i.at <= ?
+       ORDER BY i.at DESC, i.id DESC LIMIT 200`,
+      [personId, scope.tenantId, scope.ownerId, options.now ?? this.now()],
+    );
+    const seen = new Set<string>();
+    const recent: RecentContact[] = [];
+    for (const r of rows) {
+      if (recent.length >= limit) break;
+      if (r.subject) {
+        const key = `${r.kind} ${conversation(r.subject)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      recent.push({
+        at: Number(r.at),
+        kind: r.kind,
+        direction: r.direction,
+        subject: r.subject,
+        ...(r.kind === "email"
+          ? { mail: { id: r.external_id, account: r.account } }
+          : {}),
+      });
+    }
+    return recent;
+  }
+
+  /**
    * What to know before a meeting: each person coming, with their page, how strong the relationship
    * is and why, and what you last wrote or met about. The next meeting when no id is given.
    */
@@ -2792,21 +2859,11 @@ export class AmbitStore {
     for (const summary of meeting.people) {
       const person = await this.getPerson(scope, summary.id);
       if (!person) continue;
-      const recent = await this.db.all<{
-        at: number;
-        kind: "email" | "meeting";
-        direction: string;
-        subject: string | null;
-      }>(
-        `SELECT at, kind, direction, subject FROM interactions
-         WHERE person_id = ? AND tenant_id = ? AND owner_id = ? AND at <= ?
-         ORDER BY at DESC, id DESC LIMIT 5`,
-        [person.id, scope.tenantId, scope.ownerId, now],
-      );
+      const recent = await this.recentContact(scope, person.id, { now });
       attendees.push({
         person,
-        lastContact: recent[0] ? Number(recent[0].at) : null,
-        recent: recent.map((r) => ({ ...r, at: Number(r.at) })),
+        lastContact: recent[0]?.at ?? null,
+        recent,
         mutual: (await this.mutualContacts(scope, person.id, 20, now))
           .filter((m) => !coming.has(m.person.id))
           .slice(0, 5),
@@ -3232,7 +3289,13 @@ export class AmbitStore {
       entry.rank = Math.max(entry.rank, rank);
       if (
         entry.matches.length < 5 &&
-        !entry.matches.some((m) => m.what === match.what && m.text === text)
+        !entry.matches.some(
+          (m) =>
+            m.what === match.what &&
+            (match.mail
+              ? conversation(m.text) === conversation(text)
+              : m.text === text),
+        )
       )
         entry.matches.push(match);
       found.set(personId, entry);
@@ -3289,9 +3352,12 @@ export class AmbitStore {
       kind: string;
       subject: string;
       at: number;
+      external_id: string;
+      account: string;
     }>(
-      `SELECT person_id, kind, subject, at FROM interactions
-       WHERE tenant_id = ? AND owner_id = ? AND subject IS NOT NULL AND at <= ? ORDER BY at DESC, id DESC`,
+      `SELECT i.person_id, i.kind, i.subject, i.at, i.external_id, o.label AS account
+       FROM interactions i JOIN sources o ON o.id = i.source_id
+       WHERE i.tenant_id = ? AND i.owner_id = ? AND i.subject IS NOT NULL AND i.at <= ? ORDER BY i.at DESC, i.id DESC`,
       [...s, now],
     ))
       look(
@@ -3302,6 +3368,9 @@ export class AmbitStore {
           text: i.subject,
           source: null,
           asOf: new Date(Number(i.at)).toISOString().slice(0, 10),
+          ...(i.kind === "email"
+            ? { mail: { id: i.external_id, account: i.account } }
+            : {}),
         },
         1,
       );

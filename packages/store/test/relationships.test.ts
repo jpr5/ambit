@@ -462,4 +462,33 @@ describe.each(drivers)("on $name", (driver) => {
     ).toEqual(["Ada Park"]);
     expect(await store.meetingBrief(scope, "nope", { now: NOW })).toBeNull();
   });
+
+  test("the latest conversations with someone, each once, with the message to open", async () => {
+    const { store, scope } = await freshStore(driver);
+    const mail = await store.connect(scope, "google", "me@example.com");
+    const subject = (m: FoundInteraction, text: string) => ({
+      ...m,
+      subject: text,
+    });
+    await store.recordInteractions(scope, mail.sourceId, [
+      subject(sent("m1", "sam@example.org", 9), "Lease renewal"),
+      subject(received("m2", "sam@example.org", 8), "Re: Lease renewal"),
+      subject(received("m3", "sam@example.org", 7), "RE: Re: Lease  renewal"),
+      subject(sent("m4", "sam@example.org", 5), "Parking"),
+      subject(received("m5", "sam@example.org", 30), "Old keys"),
+    ]);
+    const id = (await store.searchPeople(scope, "sam@"))[0]?.id ?? "";
+    const account = "me@example.com";
+    expect(
+      await store.recentContact(scope, id, { now: NOW, limit: 2 }),
+    ).toMatchObject([
+      { subject: "Parking", mail: { id: "m4", account } },
+      { subject: "RE: Re: Lease  renewal", mail: { id: "m3", account } },
+    ]);
+    const [found] = await store.searchKnowledge(scope, ["lease"], 5, NOW);
+    expect(found?.matches).toMatchObject([
+      { what: "email subject", mail: { id: "m3", account } },
+    ]);
+    await store.close();
+  });
 });

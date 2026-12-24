@@ -19,6 +19,7 @@ import type {
   MeetingBrief,
   PersonSummary,
   PersonView,
+  RecentContact,
   Relationship,
   UpcomingMeeting,
 } from "@ambit/store";
@@ -44,6 +45,8 @@ import {
   onePerson,
   PERSON_INPUT,
   plain,
+  mailRef,
+  readTheMail,
 } from "./shared";
 import { VIA_CLAUDE_TOOLS } from "./via-claude";
 
@@ -146,6 +149,17 @@ function meetingLine(m: UpcomingMeeting): string {
   return `${when(m.at)}: ${m.subject ?? "(no title)"}, with ${names} [meeting ${m.id}]`;
 }
 
+/** One conversation or meeting: when, which way, its subject, and the message's id. */
+function recentLine(r: RecentContact): string {
+  const what =
+    r.kind === "meeting"
+      ? "met"
+      : r.direction === "sent"
+        ? "you wrote"
+        : "they wrote";
+  return `${day(r.at)}, ${what}: ${r.subject ?? "(no subject)"}${mailRef(r.mail)}`;
+}
+
 function attendeeText(a: BriefAttendee): string {
   const p = a.person;
   const role = p.roles[0];
@@ -162,17 +176,8 @@ function attendeeText(a: BriefAttendee): string {
   if (r.score > 0 || r.pinned)
     lines.push(`  Relationship: ${r.score}/100. ${r.explanation}`);
   else lines.push("  No mail or meetings with them before this one.");
-  for (const recent of a.recent.slice(0, 3)) {
-    const what =
-      recent.kind === "meeting"
-        ? "met"
-        : recent.direction === "sent"
-          ? "you wrote"
-          : "they wrote";
-    lines.push(
-      `  ${day(recent.at)}, ${what}: ${recent.subject ?? "(no subject)"}`,
-    );
-  }
+  for (const recent of a.recent.slice(0, 3))
+    lines.push(`  ${recentLine(recent)}`);
   for (const fact of p.facts) {
     const pending = fact.status === "confirmed" ? "" : " (not yet confirmed)";
     lines.push(
@@ -200,6 +205,9 @@ export function briefText(b: MeetingBrief): string {
   return [
     `${b.subject ?? "(no title)"}, ${when(b.at)} [meeting ${b.id}]`,
     ...b.attendees.map(attendeeText),
+    ...readTheMail(
+      b.attendees.flatMap((a) => a.recent.slice(0, 3).map((r) => r.mail)),
+    ).filter((line) => line !== ""),
   ].join("\n\n");
 }
 
@@ -314,7 +322,7 @@ export const TOOLS: Tool[] = [
     name: "get_person",
     title: "Get a person",
     description:
-      "Everything the user's network holds about one person: roles, emails, phones, LinkedIn, facts such as birthdays and family, where each came from, and how long they have been connected. Give person_id from search_people, or a name; if a name fits several people, they are listed instead.",
+      "Everything the user's network holds about one person: roles, emails, phones, LinkedIn, facts such as birthdays and family, where each came from, how long they have been connected, and the latest mail and meetings with them, by subject and date. Each message has its id: read those in the user's mail, if you can, for what was said. Give person_id from search_people, or a name; if a name fits several people, they are listed instead.",
     inputSchema: z.strictObject({
       person_id: z.string().optional().describe("The id from search_people."),
       name: z.string().optional().describe("A name, when there is no id."),
@@ -345,9 +353,22 @@ export const TOOLS: Tool[] = [
           isError: true,
         };
       }
+      const recent = await store.recentContact(scope, person.id);
       return {
-        content: [{ type: "text", text: personText(person) }],
-        structuredContent: { person: withGuess(person, firstEmail(person)) },
+        content: [
+          {
+            type: "text",
+            text: [
+              personText(person),
+              ...recent.map((r) => `Lately: ${recentLine(r)}`),
+              ...readTheMail(recent.map((r) => r.mail)),
+            ].join("\n"),
+          },
+        ],
+        structuredContent: {
+          person: withGuess(person, firstEmail(person)),
+          recent,
+        },
       };
     },
   },
