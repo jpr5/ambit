@@ -11,6 +11,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { TOOLS } from "@ambit/mcp";
+import { packExtension, validateManifest } from "@anthropic-ai/mcpb";
 import tailwind from "bun-plugin-tailwind";
 import pkg from "../packages/cli/package.json";
 import { buildInlineReview } from "../packages/web/src/inline/build";
@@ -89,14 +90,10 @@ async function build(target: Target) {
     `${JSON.stringify(manifest(target), null, 2)}\n`,
   );
   const out = join("dist", `ambit-${pkg.version}-${target}.mcpb`);
-  const mcpb = (...args: string[]) =>
-    Bun.spawnSync(["bunx", "@anthropic-ai/mcpb", ...args], {
-      stdout: "inherit",
-      stderr: "inherit",
-    });
-  if (mcpb("validate", join(dir, "manifest.json")).exitCode !== 0)
+  // Called here, not as a command: the command has finished its work and then never exited.
+  if (!validateManifest(join(dir, "manifest.json")))
     throw new Error(`${target}: manifest is not valid`);
-  if (mcpb("pack", dir, out).exitCode !== 0)
+  if (!(await packExtension({ extensionPath: dir, outputPath: out })))
     throw new Error(`${target}: packing failed`);
   console.log(`Built ${out}`);
 }
